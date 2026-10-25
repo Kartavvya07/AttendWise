@@ -1,0 +1,5 @@
+{
+  "name": "Attendance Tracker",
+  "description": "A college attendance tracker with real-time updates and 85% requirement tracking.",
+  "requestFramePermissions": []
+}
