@@ -1,0 +1,234 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import { app } from '../app.js';
+import { pool, db } from '../db/client.js';
+import { sessionAuditLogs } from '../db/schema/index.js';
+import { eq } from 'drizzle-orm';
+import { SESSION_COOKIE_NAME } from '../lib/auth.js';
+
+describe('Attendance API Ledger, Corrections & Authorization', () => {
+  const ts = Date.now();
+  const user1 = {
+    displayName: 'Student One',
+    email: `one_${ts}@test.edu`,
+    password: 'Password123!',
+  };
+  const user2 = {
+    displayName: 'Student Two',
+    email: `two_${ts}@test.edu`,
+    password: 'Password123!',
+  };
+
+  let cookie1: string;
+  let cookie2: string;
+  let semester1Id: string;
+  let subject1Id: string;
+
+  beforeAll(async () => {
+    // Register User 1
+    const res1 = await request(app).post('/api/auth/register').send(user1);
+    const cookies1 = res1.headers['set-cookie'];
+    const cookieArray1 = Array.isArray(cookies1) ? cookies1 : [cookies1 || ''];
+    cookie1 = cookieArray1.find((c: string) => c.includes(SESSION_COOKIE_NAME))!.split(';')[0];
+
+    // Register User 2
+    const res2 = await request(app).post('/api/auth/register').send(user2);
+    const cookies2 = res2.headers['set-cookie'];
+    const cookieArray2 = Array.isArray(cookies2) ? cookies2 : [cookies2 || ''];
+    cookie2 = cookieArray2.find((c: string) => c.includes(SESSION_COOKIE_NAME))!.split(';')[0];
+
+    // Get active semester for User 1
+    const semRes = await request(app).get('/api/semesters').set('Cookie', cookie1);
+    semester1Id = semRes.body.semesters[0].id;
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it('validates subject threshold rules on creation', async () => {
+    // 1. Rejects personal target below required threshold
+    const invalidRes = await request(app)
+      .post('/api/subjects')
+      .set('Cookie', cookie1)
+      .send({
+        semesterId: semester1Id,
+        name: 'Physics',
+        requiredThreshold: 80.0,
+        personalTarget: 70.0, // Invalid: below required
+      });
+
+    expect(invalidRes.status).toBe(400);
+    expect(invalidRes.body.error).toBe('Validation failed');
+
+    // 2. Succeeds with valid configurable threshold (e.g. 75% required, 85% personal target)
+    const validRes = await request(app)
+      .post('/api/subjects')
+      .set('Cookie', cookie1)
+      .send({
+        semesterId: semester1Id,
+        name: 'Applied Physics',
+        code: 'PHY101',
+        type: 'Theory',
+        requiredThreshold: 75.0,
+        personalTarget: 85.0,
+        unitWeight: 1,
+      });
+
+    expect(validRes.status).toBe(201);
+    expect(validRes.body.subject.requiredThreshold).toBe('75.00');
+    expect(validRes.body.subject.personalTarget).toBe('85.00');
+    subject1Id = validRes.body.subject.id;
+  });
+
+  it('supports multiple legitimate periods for the same subject on the same date', async () => {
+    // Period 1 on 2026-10-12
+    const p1 = await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: subject1Id,
+        sessionDate: '2026-10-12',
+        periodNumber: 1,
+        status: 'conducted',
+        outcome: 'attended',
+        startTime: '09:00',
+        endTime: '09:55',
+      });
+    expect(p1.status).toBe(201);
+
+    // Period 2 on 2026-10-12 (same date, same subject, second period)
+    const p2 = await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: subject1Id,
+        sessionDate: '2026-10-12',
+        periodNumber: 2,
+        status: 'conducted',
+        outcome: 'attended',
+        startTime: '10:00',
+        endTime: '10:55',
+      });
+    expect(p2.status).toBe(201);
+
+    // Verify both periods exist on the ledger for that date
+    const listRes = await request(app)
+      .get(`/api/sessions?subjectId=${subject1Id}&date=2026-10-12`)
+      .set('Cookie', cookie1);
+
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.sessions).toHaveLength(2);
+  });
+
+  it('updates existing session and avoids duplicate records when logging same period', async () => {
+    // Re-log Period 1 on 2026-10-12 as Absent
+    const res = await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: subject1Id,
+        sessionDate: '2026-10-12',
+        periodNumber: 1,
+        status: 'conducted',
+        outcome: 'absent',
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.updated).toBe(true);
+
+    // Ledger still has exactly 2 records for this date
+    const listRes = await request(app)
+      .get(`/api/sessions?subjectId=${subject1Id}&date=2026-10-12`)
+      .set('Cookie', cookie1);
+
+    expect(listRes.body.sessions).toHaveLength(2);
+  });
+
+  it('records an auditable trail when a session is corrected with a reason', async () => {
+    // 1. Create a session on 2026-10-14 as Absent
+    const createRes = await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: subject1Id,
+        sessionDate: '2026-10-14',
+        periodNumber: 1,
+        status: 'conducted',
+        outcome: 'absent',
+      });
+
+    const sessionId = createRes.body.session.id;
+
+    // 2. Correct the session to Attended with an audit reason
+    const correctRes = await request(app)
+      .post(`/api/sessions/${sessionId}/correct`)
+      .set('Cookie', cookie1)
+      .send({
+        outcome: 'attended',
+        reason: 'Professor mistakenly marked absent; rectified after lab logbook verification',
+      });
+
+    expect(correctRes.status).toBe(200);
+    expect(correctRes.body.session.outcome).toBe('attended');
+
+    // 3. Verify audit log entry in database
+    const audits = await db
+      .select()
+      .from(sessionAuditLogs)
+      .where(eq(sessionAuditLogs.classSessionId, sessionId));
+
+    expect(audits.length).toBeGreaterThan(0);
+    const correctionAudit = audits.find((a) => a.action === 'correction');
+    expect(correctionAudit).toBeDefined();
+    expect(correctionAudit!.previousOutcome).toBe('absent');
+    expect(correctionAudit!.newOutcome).toBe('attended');
+    expect(correctionAudit!.reason).toContain('Professor mistakenly marked absent');
+  });
+
+  it('strictly ensures cancelled classes do not affect attendance numerator or denominator', async () => {
+    // 1. Record a cancelled session
+    const cancelRes = await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: subject1Id,
+        sessionDate: '2026-10-15',
+        periodNumber: 1,
+        status: 'cancelled',
+        outcome: 'cancelled',
+      });
+    expect(cancelRes.status).toBe(201);
+
+    // 2. Compute stats:
+    // P1 (absent) = 0/1
+    // P2 (attended) = 1/1
+    // Oct 14 (corrected attended) = 1/1
+    // Oct 15 (cancelled) = 0/0
+    // Total = 2 attended / 3 conducted = 66.67%
+    const statsRes = await request(app)
+      .get(`/api/subjects/${subject1Id}/stats`)
+      .set('Cookie', cookie1);
+
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body.summary.attendedUnits).toBe(2);
+    expect(statsRes.body.summary.conductedUnits).toBe(3);
+    expect(statsRes.body.summary.currentPercentage).toBeCloseTo(66.667, 3);
+  });
+
+  it('enforces tenant authorization: User 2 cannot view or mutate User 1 subjects or sessions', async () => {
+    // User 2 tries to fetch User 1's subject stats
+    const statsRes = await request(app)
+      .get(`/api/subjects/${subject1Id}/stats`)
+      .set('Cookie', cookie2);
+
+    expect(statsRes.status).toBe(404);
+    expect(statsRes.body.error).toBe('Subject not found');
+
+    // User 2 listing subjects does NOT see User 1's subject
+    const listRes = await request(app).get('/api/subjects').set('Cookie', cookie2);
+    expect(listRes.status).toBe(200);
+    const subjectIds = listRes.body.subjects.map((s: any) => s.id);
+    expect(subjectIds).not.toContain(subject1Id);
+  });
+});

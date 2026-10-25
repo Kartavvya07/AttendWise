@@ -72,15 +72,24 @@ Open your browser at `http://localhost:3000`.
 - `GET /api/auth/me`: Retrieves current authenticated profile (requires active session).
 - `POST /api/auth/logout`: Invalidates session record and clears session cookie.
 
-### Semesters (`/api/semesters`)
-- `GET /api/semesters`: Lists all semesters belonging to the authenticated student.
-- `POST /api/semesters`: Creates a new academic semester scoped to the student.
-- `GET /api/semesters/:id`: Retrieves semester by ID, enforcing strict tenant isolation.
+### Attendance Ledger & Subjects (`/api/subjects`, `/api/sessions`, `/api/attendance`)
+- `GET /api/subjects`: Lists all subjects for current semester with baselines and attendance metrics.
+- `POST /api/subjects`: Creates a subject with custom attendance threshold and personal safety target.
+- `PUT /api/subjects/:id`: Updates subject configurations.
+- `GET /api/subjects/:id/baselines`: Lists subject baseline snapshots.
+- `POST /api/subjects/:id/baselines`: Creates or updates attendance baseline (Exact counts, Percentage-only, Historical reconstruction, Start from today).
+- `GET /api/sessions`: Returns class session ledger records with date range filtering.
+- `POST /api/sessions`: Creates/upserts a class session with composite unique deduplication (`(userId, subjectId, sessionDate, periodNumber)`).
+- `POST /api/sessions/:id/correct`: Corrects session outcome with an immutable audit log entry.
+- `GET /api/subjects/:id/stats`: Computes authoritative attendance summary, bunk allowance, and classes needed.
+- `GET /api/attendance/overview`: Returns campus-wide aggregated attendance overview across all subjects.
 
 ---
 
 ## 5. Security & Isolation Notes
 
 - **Zero Client-Side Secrets:** Gemini API keys and server configuration are completely removed from the frontend bundle.
-- **Deterministic Calculation Guarantee:** Attendance calculations remain strictly isolated from generative AI and client-side rounding bugs.
+- **Deterministic Calculation Engine:** Pure attendance engine (`core/attendance/calculator.ts`) strictly guarantees mathematical precision and handles edge cases without rounding drift.
+- **Baseline Horizon Reconciliation:** Baselines with effective dates partition sessions to guarantee historical classes are never double-counted.
+- **Session Tokens:** Never stored in plaintext in the database. Only SHA-256 digests are stored, while high-entropy raw tokens are held strictly in HTTP-only cookies.
 - **Session Tokens:** Never stored in plaintext in the database. Only SHA-256 digests are stored, while high-entropy raw tokens are held strictly in HTTP-only cookies.

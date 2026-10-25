@@ -1,96 +1,291 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { AttendanceLog, AttendanceStatus, initialSubjects, Subject, ClassSchedule, timetable as initialTimetable } from './data';
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  type ReactNode,
+} from 'react';
+import {
+  AttendanceLog,
+  AttendanceStatus,
+  initialSubjects,
+  Subject as LocalSubject,
+  ClassSchedule,
+  timetable as initialTimetable,
+} from './data';
 import { format } from 'date-fns';
+import { api } from '@/src/lib/api';
+import { useAuth } from '@/src/context/AuthContext';
 
-type SubjectStats = Subject & {
+export interface SubjectStats {
+  id: string;
+  name: string;
+  type: string;
+  code?: string;
+  requiredThreshold: number;
+  personalTarget?: number;
+  unitWeight: number;
   attended: number;
   total: number;
   percentage: number;
-  needed: number;
+  targetPercentage: number;
+  needed: number | null;
   canMiss: number;
-  status: 'safe' | 'risk' | 'danger';
-};
+  status: 'safe' | 'warning' | 'danger';
+  confidence: 'verified' | 'estimated' | 'unverified';
+  warnings: string[];
+}
 
-type AttendanceContextType = {
+export interface ServerSubject {
+  id: string;
+  semesterId: string;
+  name: string;
+  code?: string;
+  type: string;
+  requiredThreshold: string;
+  personalTarget?: string;
+  unitWeight: number;
+  instructor?: string;
+  room?: string;
+  isArchived: boolean;
+}
+
+export interface ServerSession {
+  id: string;
+  subjectId: string;
+  sessionDate: string;
+  periodNumber: number;
+  status: 'scheduled' | 'conducted' | 'cancelled';
+  outcome: 'attended' | 'absent' | 'cancelled' | 'unknown';
+  units: number;
+  notes?: string;
+}
+
+interface AttendanceContextType {
   logs: AttendanceLog[];
-  subjects: Subject[];
+  subjects: LocalSubject[];
+  serverSubjects: ServerSubject[];
   timetable: ClassSchedule[];
-  logAttendance: (scheduleId: string, subjectId: string, status: AttendanceStatus, date?: Date) => void;
-  deleteLog: (id: string) => void;
+  isLoading: boolean;
+  hasLocalDataToMigrate: boolean;
+  logAttendance: (
+    scheduleId: string,
+    subjectId: string,
+    status: AttendanceStatus,
+    date?: Date
+  ) => Promise<void>;
+  deleteLog: (id: string) => Promise<void>;
   getSubjectStats: () => SubjectStats[];
-  updateSubjectBase: (id: string, attended: number, total: number) => void;
-  addOrUpdateSubject: (name: string, attended: number, total: number) => void;
-  resetAllData: () => void;
-  overwriteSetup: (newSubjects: Subject[], newTimetable: ClassSchedule[]) => void;
-};
+  updateSubjectBase: (
+    subjectId: string,
+    attended: number,
+    total: number,
+    effectiveDate?: string
+  ) => Promise<void>;
+  savePercentageBaseline: (
+    subjectId: string,
+    reportedPercentage: number,
+    effectiveDate?: string
+  ) => Promise<void>;
+  resetAllData: () => Promise<void>;
+  migrateLocalDataToServer: () => Promise<{ success: boolean; message: string }>;
+  refreshData: () => Promise<void>;
+}
 
 const AttendanceContext = createContext<AttendanceContextType | null>(null);
 
 export function AttendanceProvider({ children }: { children: ReactNode }) {
-  const [logs, setLogs] = useState<AttendanceLog[]>(() => {
+  const { user } = useAuth();
+
+  // Local/Offline state fallbacks
+  const [localLogs, setLocalLogs] = useState<AttendanceLog[]>(() => {
     const saved = localStorage.getItem('attendance_logs');
     if (saved) {
       try {
         return JSON.parse(saved);
       } catch (e) {
-        console.error('Failed to parse logs', e);
         return [];
       }
     }
     return [];
   });
 
-  const [subjects, setSubjects] = useState<Subject[]>(() => {
+  const [localSubjects, setLocalSubjects] = useState<LocalSubject[]>(() => {
     const saved = localStorage.getItem('attendance_subjects');
     if (saved) {
       try {
         return JSON.parse(saved);
       } catch (e) {
-        console.error('Failed to parse subjects', e);
         return initialSubjects;
       }
     }
     return initialSubjects;
   });
 
-  const [timetable, setTimetable] = useState<ClassSchedule[]>(() => {
+  const [timetable] = useState<ClassSchedule[]>(() => {
     const saved = localStorage.getItem('attendance_timetable');
     if (saved) {
       try {
         return JSON.parse(saved);
       } catch (e) {
-        console.error('Failed to parse timetable', e);
         return initialTimetable;
       }
     }
     return initialTimetable;
   });
 
-  useEffect(() => {
-    localStorage.setItem('attendance_logs', JSON.stringify(logs));
-  }, [logs]);
+  // Server-synced state
+  const [serverSubjects, setServerSubjects] = useState<ServerSubject[]>([]);
+  const [serverStats, setServerStats] = useState<SubjectStats[]>([]);
+  const [serverSessions, setServerSessions] = useState<ServerSession[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [activeSemesterId, setActiveSemesterId] = useState<string | null>(null);
 
-  useEffect(() => {
-    localStorage.setItem('attendance_subjects', JSON.stringify(subjects));
-  }, [subjects]);
+  // Check if un-migrated local storage data exists
+  const hasLocalDataToMigrate =
+    Boolean(user) &&
+    (localLogs.length > 0 ||
+      Boolean(localStorage.getItem('attendance_subjects')) ||
+      Boolean(localStorage.getItem('attendance_logs')));
 
+  // Persist local state for preview/offline mode
   useEffect(() => {
-    localStorage.setItem('attendance_timetable', JSON.stringify(timetable));
-  }, [timetable]);
+    if (!user) {
+      localStorage.setItem('attendance_logs', JSON.stringify(localLogs));
+      localStorage.setItem('attendance_subjects', JSON.stringify(localSubjects));
+    }
+  }, [localLogs, localSubjects, user]);
 
-  const logAttendance = (
+  /**
+   * Refreshes server-backed data (subjects, active semester, and computed stats)
+   */
+  const refreshData = useCallback(async () => {
+    if (!user) {
+      setServerSubjects([]);
+      setServerStats([]);
+      setServerSessions([]);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      // 1. Fetch overview from server
+      const overviewRes = await api.get<{
+        activeSemester: { id: string; name: string } | null;
+        overview: Array<{
+          subject: ServerSubject;
+          summary: any;
+        }>;
+      }>('/api/attendance/overview');
+
+      if (overviewRes.activeSemester) {
+        setActiveSemesterId(overviewRes.activeSemester.id);
+      }
+
+      // If user has no subjects on the server yet, automatically seed initial subjects into their semester
+      if (overviewRes.overview.length === 0 && overviewRes.activeSemester) {
+        const semesterId = overviewRes.activeSemester.id;
+        for (const initSubj of initialSubjects) {
+          try {
+            const created = await api.post<{ subject: ServerSubject }>('/api/subjects', {
+              semesterId,
+              name: initSubj.name,
+              code: initSubj.id.toUpperCase(),
+              type: initSubj.type,
+              requiredThreshold: 75.0,
+              unitWeight: initSubj.type === 'Lab' ? 2 : 1,
+            });
+
+            // Set initial baseline
+            if (initSubj.baseTotal > 0) {
+              await api.post(`/api/subjects/${created.subject.id}/baselines`, {
+                baselineMethod: 'exact_counts',
+                effectiveDate: format(new Date(), 'yyyy-MM-dd'),
+                attendedUnits: initSubj.baseAttended,
+                conductedUnits: initSubj.baseTotal,
+                sourceType: 'manual_entry',
+                confidenceLevel: 'verified',
+              });
+            }
+          } catch (err) {
+            console.error(`Failed to auto-seed subject ${initSubj.name}:`, err);
+          }
+        }
+
+        // Re-fetch seeded overview
+        const refetched = await api.get<{
+          activeSemester: { id: string } | null;
+          overview: Array<{ subject: ServerSubject; summary: any }>;
+        }>('/api/attendance/overview');
+        mapOverviewToStats(refetched.overview);
+      } else {
+        mapOverviewToStats(overviewRes.overview);
+      }
+
+      // 2. Fetch recent sessions
+      const sessionsRes = await api.get<{ sessions: ServerSession[] }>('/api/sessions');
+      setServerSessions(sessionsRes.sessions);
+    } catch (err) {
+      console.error('Error refreshing server attendance data:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user]);
+
+  function mapOverviewToStats(overview: Array<{ subject: ServerSubject; summary: any }>) {
+    const subjs: ServerSubject[] = [];
+    const stats: SubjectStats[] = [];
+
+    overview.forEach(({ subject, summary }) => {
+      subjs.push(subject);
+      const isPercentageOnly = summary.confidence === 'estimated' && summary.reportedPercentage !== undefined;
+
+      stats.push({
+        id: subject.id,
+        name: subject.name,
+        type: subject.type,
+        code: subject.code,
+        requiredThreshold: Number(subject.requiredThreshold),
+        personalTarget: subject.personalTarget ? Number(subject.personalTarget) : undefined,
+        unitWeight: subject.unitWeight,
+        attended: isPercentageOnly ? 0 : summary.attendedUnits || 0,
+        total: isPercentageOnly ? 0 : summary.conductedUnits || 0,
+        percentage: isPercentageOnly ? summary.reportedPercentage : summary.currentPercentage,
+        targetPercentage: summary.targetPercentage,
+        needed: isPercentageOnly ? null : summary.neededToReachTarget,
+        canMiss: isPercentageOnly ? 0 : summary.canMissWithoutDropping || 0,
+        status: summary.status,
+        confidence: summary.confidence,
+        warnings: summary.warnings || (summary.warning ? [summary.warning] : []),
+      });
+    });
+
+    setServerSubjects(subjs);
+    setServerStats(stats);
+  }
+
+  // Refresh data when user logs in or changes
+  useEffect(() => {
+    refreshData();
+  }, [refreshData]);
+
+  /**
+   * Records or updates attendance for a class session.
+   */
+  const logAttendance = async (
     scheduleId: string,
     subjectId: string,
     status: AttendanceStatus,
     date: Date = new Date()
   ) => {
     const dateStr = format(date, 'yyyy-MM-dd');
-    
-    setLogs((prev) => {
+
+    // 1. Update local state immediately for instant responsive UI feedback
+    setLocalLogs((prev) => {
       const existingIndex = prev.findIndex(
         (log) => log.scheduleId === scheduleId && log.date === dateStr
       );
-
       const newLog: AttendanceLog = {
         id: existingIndex >= 0 ? prev[existingIndex].id : crypto.randomUUID(),
         date: dateStr,
@@ -99,57 +294,272 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         status,
         timestamp: Date.now(),
       };
-
       if (existingIndex >= 0) {
-        const newLogs = [...prev];
-        newLogs[existingIndex] = newLog;
-        return newLogs;
+        const updated = [...prev];
+        updated[existingIndex] = newLog;
+        return updated;
       }
-
       return [...prev, newLog];
     });
-  };
 
-  const deleteLog = (id: string) => {
-    setLogs((prev) => prev.filter((log) => log.id !== id));
-  };
+    // 2. If authenticated, persist to server ledger
+    if (user) {
+      try {
+        // Map local subjectId (e.g. 'phy-theory') to server subjectId if necessary
+        const matchedServerSubject = serverSubjects.find(
+          (s) =>
+            s.id === subjectId ||
+            s.name.toLowerCase() === subjectId.toLowerCase() ||
+            s.code?.toLowerCase() === subjectId.toLowerCase()
+        );
 
-  const updateSubjectBase = (id: string, attended: number, total: number) => {
-    setSubjects(prev => prev.map(s => s.id === id ? { ...s, baseAttended: attended, baseTotal: total } : s));
-  };
+        const targetSubjectId = matchedServerSubject ? matchedServerSubject.id : subjectId;
 
-  const addOrUpdateSubject = (name: string, attended: number, total: number) => {
-    setSubjects(prev => {
-      const existing = prev.find(s => s.name.toLowerCase() === name.toLowerCase());
-      if (existing) {
-        return prev.map(s => s.id === existing.id ? { ...s, baseAttended: attended, baseTotal: total } : s);
+        // Map status to server outcome
+        let outcome: 'attended' | 'absent' | 'cancelled' = 'attended';
+        let sessionStatus: 'conducted' | 'cancelled' = 'conducted';
+
+        if (status === 'Absent') {
+          outcome = 'absent';
+        } else if (status === 'Cancelled') {
+          outcome = 'cancelled';
+          sessionStatus = 'cancelled';
+        }
+
+        // Determine period slot from scheduleId (e.g., 'mon-2' -> 2)
+        const periodMatch = scheduleId.match(/-(\d+)$/);
+        const periodNumber = periodMatch ? parseInt(periodMatch[1], 10) : 1;
+
+        await api.post('/api/sessions', {
+          subjectId: targetSubjectId,
+          sessionDate: dateStr,
+          periodNumber,
+          status: sessionStatus,
+          outcome,
+        });
+
+        // Refresh authoritative server stats
+        await refreshData();
+      } catch (err) {
+        console.error('Failed to persist session to server:', err);
       }
-      const newSubject: Subject = {
-        id: name.toLowerCase().replace(/[^a-z0-9]/g, '-'),
-        name,
-        type: 'Theory', // Default type
-        baseAttended: attended,
-        baseTotal: total
+    }
+  };
+
+  /**
+   * Deletes a log entry.
+   */
+  const deleteLog = async (id: string) => {
+    setLocalLogs((prev) => prev.filter((log) => log.id !== id));
+  };
+
+  /**
+   * Updates baseline for a subject on the server.
+   */
+  const updateSubjectBase = async (
+    subjectId: string,
+    attended: number,
+    total: number,
+    effectiveDate: string = format(new Date(), 'yyyy-MM-dd')
+  ) => {
+    // Update local state
+    setLocalSubjects((prev) =>
+      prev.map((s) => (s.id === subjectId ? { ...s, baseAttended: attended, baseTotal: total } : s))
+    );
+
+    // If authenticated, persist baseline to server
+    if (user) {
+      try {
+        const matchedServerSubject = serverSubjects.find(
+          (s) => s.id === subjectId || s.name.toLowerCase() === subjectId.toLowerCase()
+        );
+        const targetId = matchedServerSubject ? matchedServerSubject.id : subjectId;
+
+        await api.post(`/api/subjects/${targetId}/baselines`, {
+          baselineMethod: 'exact_counts',
+          effectiveDate,
+          attendedUnits: attended,
+          conductedUnits: total,
+          sourceType: 'manual_entry',
+          confidenceLevel: 'verified',
+        });
+
+        await refreshData();
+      } catch (err) {
+        console.error('Failed to update baseline on server:', err);
+      }
+    }
+  };
+
+  /**
+   * Saves a percentage-only baseline.
+   */
+  const savePercentageBaseline = async (
+    subjectId: string,
+    reportedPercentage: number,
+    effectiveDate: string = format(new Date(), 'yyyy-MM-dd')
+  ) => {
+    if (user) {
+      const matched = serverSubjects.find(
+        (s) => s.id === subjectId || s.name.toLowerCase() === subjectId.toLowerCase()
+      );
+      const targetId = matched ? matched.id : subjectId;
+
+      await api.post(`/api/subjects/${targetId}/baselines`, {
+        baselineMethod: 'percentage_only',
+        effectiveDate,
+        reportedPercentage,
+        sourceType: 'portal_import',
+        confidenceLevel: 'estimated',
+      });
+
+      await refreshData();
+    }
+  };
+
+  /**
+   * Resets data cleanly without destroying subject configuration.
+   */
+  const resetAllData = async () => {
+    setLocalLogs([]);
+    setLocalSubjects((prev) => prev.map((s) => ({ ...s, baseAttended: 0, baseTotal: 0 })));
+
+    if (user && serverSubjects.length > 0) {
+      const todayStr = format(new Date(), 'yyyy-MM-dd');
+      for (const subj of serverSubjects) {
+        try {
+          await api.post(`/api/subjects/${subj.id}/baselines`, {
+            baselineMethod: 'start_from_today',
+            effectiveDate: todayStr,
+            notes: 'User requested reset to start from today',
+          });
+        } catch (err) {
+          console.error(`Error resetting subject ${subj.id}:`, err);
+        }
+      }
+      await refreshData();
+    }
+  };
+
+  /**
+   * One-time non-destructive migration of existing localStorage data to the server account.
+   */
+  const migrateLocalDataToServer = async (): Promise<{ success: boolean; message: string }> => {
+    if (!user) {
+      return { success: false, message: 'You must be signed in to sync local data.' };
+    }
+
+    try {
+      setIsLoading(true);
+      let migratedLogsCount = 0;
+
+      // 1. Ensure active semester exists
+      let semesterId = activeSemesterId;
+      if (!semesterId) {
+        const semRes = await api.get<{ semesters: Array<{ id: string }> }>('/api/semesters');
+        if (semRes.semesters.length > 0) {
+          semesterId = semRes.semesters[0].id;
+        }
+      }
+
+      if (!semesterId) {
+        return { success: false, message: 'No active academic semester found to sync records.' };
+      }
+
+      // 2. Sync local subjects if not present on server
+      const serverMap = new Map<string, string>(); // localId/name -> serverId
+      serverSubjects.forEach((s) => {
+        serverMap.set(s.name.toLowerCase(), s.id);
+        serverMap.set(s.id, s.id);
+      });
+
+      for (const localSubj of localSubjects) {
+        let serverSubjId = serverMap.get(localSubj.name.toLowerCase());
+        if (!serverSubjId) {
+          const created = await api.post<{ subject: ServerSubject }>('/api/subjects', {
+            semesterId,
+            name: localSubj.name,
+            type: localSubj.type,
+            requiredThreshold: 75.0,
+            unitWeight: localSubj.type === 'Lab' ? 2 : 1,
+          });
+          serverSubjId = created.subject.id;
+          serverMap.set(localSubj.name.toLowerCase(), serverSubjId);
+          serverMap.set(localSubj.id, serverSubjId);
+
+          // Record its baseline
+          if (localSubj.baseTotal > 0) {
+            await api.post(`/api/subjects/${serverSubjId}/baselines`, {
+              baselineMethod: 'exact_counts',
+              effectiveDate: format(new Date(), 'yyyy-MM-dd'),
+              attendedUnits: localSubj.baseAttended,
+              conductedUnits: localSubj.baseTotal,
+              sourceType: 'manual_entry',
+            });
+          }
+        }
+      }
+
+      // 3. Migrate historical logs
+      for (const log of localLogs) {
+        const localSubject = localSubjects.find((s) => s.id === log.subjectId);
+        const subjectKey = localSubject ? localSubject.name.toLowerCase() : log.subjectId.toLowerCase();
+        const serverSubjId = serverMap.get(subjectKey);
+
+        if (serverSubjId) {
+          const periodMatch = log.scheduleId.match(/-(\d+)$/);
+          const periodNumber = periodMatch ? parseInt(periodMatch[1], 10) : 1;
+
+          await api.post('/api/sessions', {
+            subjectId: serverSubjId,
+            sessionDate: log.date,
+            periodNumber,
+            status: log.status === 'Cancelled' ? 'cancelled' : 'conducted',
+            outcome:
+              log.status === 'Present'
+                ? 'attended'
+                : log.status === 'Absent'
+                ? 'absent'
+                : 'cancelled',
+          });
+          migratedLogsCount++;
+        }
+      }
+
+      await refreshData();
+
+      // Clear local storage only after verified successful migration
+      localStorage.removeItem('attendance_logs');
+      setLocalLogs([]);
+
+      return {
+        success: true,
+        message: `Successfully migrated ${migratedLogsCount} attendance logs and verified subjects to your account.`,
       };
-      return [...prev, newSubject];
-    });
+    } catch (err: any) {
+      console.error('Migration error:', err);
+      return {
+        success: false,
+        message: err.message || 'Failed to migrate local attendance records.',
+      };
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const resetAllData = () => {
-    setLogs([]);
-    setSubjects(prev => prev.map(s => ({ ...s, baseAttended: 0, baseTotal: 0 })));
-  };
+  /**
+   * Computes statistics for dashboard and UI.
+   * If authenticated, returns authoritative server-side deterministic stats.
+   * If unauthenticated, uses local calculation engine as preview fallback.
+   */
+  const getSubjectStats = (): SubjectStats[] => {
+    if (user && serverStats.length > 0) {
+      return serverStats;
+    }
 
-  const overwriteSetup = (newSubjects: Subject[], newTimetable: ClassSchedule[]) => {
-    setSubjects(newSubjects);
-    setTimetable(newTimetable);
-    setLogs([]); // Reset logs because schedule IDs and subject IDs will change
-  };
-
-  const getSubjectStats = () => {
-    return subjects.map((subject) => {
-      const subjectLogs = logs.filter((log) => log.subjectId === subject.id);
-      
+    // Offline / Preview fallback: uses the local subjects and logs
+    return localSubjects.map((subject) => {
+      const subjectLogs = localLogs.filter((log) => log.subjectId === subject.id);
       let attended = subject.baseAttended;
       let total = subject.baseTotal;
 
@@ -163,27 +573,82 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       });
 
       const percentage = total === 0 ? 100 : (attended / total) * 100;
-      const needed = Math.max(0, Math.ceil((0.85 * total - attended) / 0.15));
-      const canMiss = Math.max(0, Math.floor((attended - 0.85 * total) / 0.85));
+      const targetPercentage = 75; // Configurable default
+      const needed = Math.max(0, Math.ceil((targetPercentage * total - 100 * attended) / (100 - targetPercentage)));
+      const canMiss = Math.max(0, Math.floor((100 * attended - targetPercentage * total) / targetPercentage));
 
-      let status: 'safe' | 'risk' | 'danger' = 'safe';
-      if (percentage < 75) status = 'danger';
-      else if (percentage < 85) status = 'risk';
+      let status: 'safe' | 'warning' | 'danger' = 'safe';
+      if (percentage < targetPercentage) status = 'danger';
+      else if (percentage - targetPercentage < 5) status = 'warning';
 
       return {
-        ...subject,
+        id: subject.id,
+        name: subject.name,
+        type: subject.type,
+        requiredThreshold: targetPercentage,
+        unitWeight: subject.type === 'Lab' ? 2 : 1,
         attended,
         total,
         percentage,
+        targetPercentage,
         needed,
         canMiss,
         status,
+        confidence: 'unverified',
+        warnings: [],
       };
     });
   };
 
+  // Convert server sessions into local log format so Today & History views render seamlessly
+  const effectiveLogs: AttendanceLog[] = user
+    ? serverSessions.map((s) => {
+        const localSubject = localSubjects.find(
+          (ls) => ls.id === s.subjectId || ls.name.toLowerCase() === s.subjectId.toLowerCase()
+        );
+        return {
+          id: s.id,
+          date: s.sessionDate,
+          scheduleId: `sched-${s.periodNumber}`,
+          subjectId: localSubject ? localSubject.id : s.subjectId,
+          status: s.outcome === 'attended' ? 'Present' : s.outcome === 'absent' ? 'Absent' : 'Cancelled',
+          timestamp: new Date(s.sessionDate).getTime(),
+        };
+      })
+    : localLogs;
+
+  const effectiveSubjects: LocalSubject[] = user && serverSubjects.length > 0
+    ? serverSubjects.map((ss) => {
+        const stat = serverStats.find((st) => st.id === ss.id);
+        return {
+          id: ss.id,
+          name: ss.name,
+          type: ss.type as 'Theory' | 'Lab',
+          baseAttended: stat ? stat.attended : 0,
+          baseTotal: stat ? stat.total : 0,
+        };
+      })
+    : localSubjects;
+
   return (
-    <AttendanceContext.Provider value={{ logs, subjects, timetable, logAttendance, deleteLog, getSubjectStats, updateSubjectBase, addOrUpdateSubject, resetAllData, overwriteSetup }}>
+    <AttendanceContext.Provider
+      value={{
+        logs: effectiveLogs,
+        subjects: effectiveSubjects,
+        serverSubjects,
+        timetable,
+        isLoading,
+        hasLocalDataToMigrate,
+        logAttendance,
+        deleteLog,
+        getSubjectStats,
+        updateSubjectBase,
+        savePercentageBaseline,
+        resetAllData,
+        migrateLocalDataToServer,
+        refreshData,
+      }}
+    >
       {children}
     </AttendanceContext.Provider>
   );

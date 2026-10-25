@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
 import { authRouter } from './routes/auth.js';
 import { semestersRouter } from './routes/semesters.js';
+import { attendanceRouter } from './routes/attendance.js';
 
 export const app = express();
 
@@ -57,6 +58,7 @@ app.get('/api/health', (req: Request, res: Response) => {
 // Application API routes
 app.use('/api/auth', authRouter);
 app.use('/api/semesters', semestersRouter);
+app.use('/api', attendanceRouter);
 
 // 404 fallback for unmatched API routes
 app.use('/api/*', (req: Request, res: Response) => {
