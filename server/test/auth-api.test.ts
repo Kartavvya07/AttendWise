@@ -1,0 +1,153 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import { app } from '../app.js';
+import { pool } from '../db/client.js';
+import { runMigrations } from '../db/migrate.js';
+import { SESSION_COOKIE_NAME } from '../lib/auth.js';
+
+describe('Authentication API Lifecycle & Security', () => {
+  const uniqueSuffix = Date.now();
+  const testUser = {
+    displayName: 'Test Student',
+    email: `student_${uniqueSuffix}@university.edu`,
+    password: 'SecurePassword2026!',
+  };
+
+  let sessionCookie: string;
+
+  beforeAll(async () => {
+    // Ensure migrations are executed on the active test database
+    await runMigrations();
+  });
+
+  afterAll(async () => {
+    // Graceful teardown of connection pool
+    await pool.end();
+  });
+
+  it('rejects registration with invalid email or short password', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({
+        displayName: 'A',
+        email: 'not-an-email',
+        password: 'short',
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details).toBeDefined();
+  });
+
+  it('successfully registers a new student account and sets session cookie', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send(testUser);
+
+    expect(res.status).toBe(201);
+    expect(res.body.user).toBeDefined();
+    expect(res.body.user.email).toBe(testUser.email.toLowerCase());
+    expect(res.body.user.displayName).toBe(testUser.displayName);
+    expect(res.body.user.passwordHash).toBeUndefined(); // Never expose password hash
+
+    // Check Set-Cookie header
+    const cookies = res.headers['set-cookie'];
+    expect(cookies).toBeDefined();
+    const authCookie = (Array.isArray(cookies) ? cookies : [cookies]).find((c: string) =>
+      c.includes(SESSION_COOKIE_NAME)
+    );
+    expect(authCookie).toBeDefined();
+    expect(authCookie).toContain('HttpOnly');
+    expect(authCookie).toContain('SameSite=Lax');
+    expect(authCookie).toContain('Path=/');
+
+    sessionCookie = authCookie!.split(';')[0];
+  });
+
+  it('rejects duplicate email registration with 409 Conflict', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send(testUser);
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('already exists');
+  });
+
+  it('retrieves authenticated profile with valid session cookie', async () => {
+    const res = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', sessionCookie);
+
+    expect(res.status).toBe(200);
+    expect(res.body.user.email).toBe(testUser.email.toLowerCase());
+    expect(res.body.user.displayName).toBe(testUser.displayName);
+  });
+
+  it('rejects profile retrieval when unauthenticated (no cookie)', async () => {
+    const res = await request(app).get('/api/auth/me');
+
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('Authentication required');
+  });
+
+  it('rejects login with incorrect password', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: testUser.email,
+        password: 'IncorrectPassword999!',
+      });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('Invalid email or password');
+  });
+
+  it('rejects login with non-existent email', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'does_not_exist_9999@university.edu',
+        password: 'SomePassword123!',
+      });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('Invalid email or password');
+  });
+
+  it('logs in successfully with valid credentials and rotates session', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: testUser.email,
+        password: testUser.password,
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.user.email).toBe(testUser.email.toLowerCase());
+
+    const cookies = res.headers['set-cookie'];
+    const authCookie = (Array.isArray(cookies) ? cookies : [cookies]).find((c: string) =>
+      c.includes(SESSION_COOKIE_NAME)
+    );
+    expect(authCookie).toBeDefined();
+
+    sessionCookie = authCookie!.split(';')[0];
+  });
+
+  it('logs out and invalidates the active session', async () => {
+    // 1. Call logout
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Cookie', sessionCookie);
+
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.body.message).toBe('Logged out successfully');
+
+    // 2. Attempt to use the same session cookie again -> must fail with 401
+    const verifyRes = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', sessionCookie);
+
+    expect(verifyRes.status).toBe(401);
+  });
+});
