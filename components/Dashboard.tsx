@@ -1,10 +1,21 @@
 import { useState } from 'react';
-import { useAttendance } from '@/lib/useAttendance';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
+import { useAttendance, type SubjectStats } from '@/lib/useAttendance';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { AlertCircle, CheckCircle, AlertTriangle, CloudUpload, Sparkles } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle,
+  AlertTriangle,
+  CloudUpload,
+  Sparkles,
+  Plus,
+  ArrowRight,
+  ShieldCheck,
+  CalendarDays,
+  Flag,
+  BookOpen,
+} from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -15,14 +26,47 @@ import {
   Cell,
   ReferenceLine,
 } from 'recharts';
+import { SubjectDetail } from './SubjectDetail';
+import { NewSubjectModal } from './NewSubjectModal';
+import { NewSemesterModal } from './NewSemesterModal';
 
 export function Dashboard() {
-  const { getSubjectStats, hasLocalDataToMigrate, migrateLocalDataToServer, isLoading } =
-    useAttendance();
+  const {
+    getSubjectStats,
+    hasLocalDataToMigrate,
+    migrateLocalDataToServer,
+    isLoading,
+    activeSemesterId,
+    activeSemesterName,
+    selectedSubjectId,
+    setSelectedSubjectId,
+    refreshData,
+  } = useAttendance();
+
   const [migrationStatus, setMigrationStatus] = useState<string | null>(null);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [showSubjectModal, setShowSubjectModal] = useState(false);
+  const [showSemesterModal, setShowSemesterModal] = useState(false);
+
+  // If a specific subject is opened, render the drill-down view
+  if (selectedSubjectId) {
+    return (
+      <SubjectDetail
+        subjectId={selectedSubjectId}
+        onBack={() => setSelectedSubjectId(null)}
+        onRefreshParent={refreshData}
+      />
+    );
+  }
 
   const stats = getSubjectStats();
+
+  // Aggregate overall attendance across exact-count subjects
+  const exactSubjects = stats.filter((s) => !s.isPercentageOnly && s.total > 0);
+  const overallAttended = exactSubjects.reduce((sum, s) => sum + s.attended, 0);
+  const overallConducted = exactSubjects.reduce((sum, s) => sum + s.total, 0);
+  const overallPercentage =
+    overallConducted > 0 ? (overallAttended / overallConducted) * 100 : null;
 
   const chartData = stats.map((s) => ({
     name: s.name,
@@ -53,7 +97,44 @@ export function Dashboard() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 animate-in fade-in duration-150">
+      {/* Semester Controls Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <CalendarDays className="w-5 h-5 text-primary" />
+            {activeSemesterName || 'Current Semester'}
+          </h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Real-time deterministic attendance metrics & ledger
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowSemesterModal(true)}
+            className="text-xs gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New Semester
+          </Button>
+
+          {activeSemesterId && (
+            <Button
+              size="sm"
+              onClick={() => setShowSubjectModal(true)}
+              className="text-xs gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Subject
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Offline Migration Banner */}
       {hasLocalDataToMigrate && (
         <Card className="border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20">
           <CardContent className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -85,134 +166,260 @@ export function Dashboard() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Attendance Overview</CardTitle>
-            <Badge variant="outline" className="text-xs">
-              Target: {defaultThreshold}% Threshold
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="h-[300px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
-                <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis fontSize={12} tickLine={false} axisLine={false} domain={[0, 100]} />
-                <Tooltip
-                  cursor={{ fill: 'transparent' }}
-                  contentStyle={{
-                    borderRadius: '8px',
-                    border: 'none',
-                    boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
-                  }}
+      {/* Overall Summary Card */}
+      {overallPercentage !== null && (
+        <Card className="bg-card border shadow-sm">
+          <CardContent className="p-5 flex items-center justify-between flex-wrap gap-4">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Overall Term Attendance
+              </div>
+              <div className="flex items-baseline gap-3 mt-1">
+                <span
+                  className={`text-4xl font-black tracking-tight ${
+                    overallPercentage >= defaultThreshold
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {overallPercentage.toFixed(1)}%
+                </span>
+                <span className="text-sm font-medium text-muted-foreground">
+                  {overallAttended} / {overallConducted} total classes
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Badge
+                variant="outline"
+                className={
+                  overallPercentage >= defaultThreshold
+                    ? 'border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 dark:text-emerald-300'
+                    : 'border-red-300 text-red-700 bg-red-50 dark:bg-red-950/30 dark:text-red-300'
+                }
+              >
+                {overallPercentage >= defaultThreshold ? 'Above Threshold' : 'Below Threshold'}
+              </Badge>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Attendance Chart */}
+      {stats.length > 0 && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base font-bold">Attendance Overview Chart</CardTitle>
+              <Badge variant="outline" className="text-xs">
+                Target: {defaultThreshold}% Threshold
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="h-[260px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData} margin={{ top: 20, right: 20, left: 0, bottom: 5 }}>
+                  <XAxis dataKey="name" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis fontSize={11} tickLine={false} axisLine={false} domain={[0, 100]} />
+                  <Tooltip
+                    cursor={{ fill: 'transparent' }}
+                    contentStyle={{
+                      borderRadius: '8px',
+                      border: 'none',
+                      boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
+                    }}
+                  />
+                  <ReferenceLine
+                    y={defaultThreshold}
+                    stroke="#ef4444"
+                    strokeDasharray="3 3"
+                    label={{
+                      position: 'top',
+                      value: `${defaultThreshold}% Required`,
+                      fill: '#ef4444',
+                      fontSize: 11,
+                    }}
+                  />
+                  <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
+                    {chartData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={getColor(entry.status)} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Subjects Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="font-bold text-lg tracking-tight">Enrolled Subjects</h3>
+          <p className="text-xs text-muted-foreground">
+            Click any card to inspect the subject ledger and historical baseline.
+          </p>
+        </div>
+
+        {activeSemesterId && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowSubjectModal(true)}
+            className="text-xs gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Subject
+          </Button>
+        )}
+      </div>
+
+      {/* Enhanced Subject Cards Grid */}
+      {stats.length === 0 ? (
+        <Card className="border-dashed">
+          <CardContent className="flex flex-col items-center justify-center p-12 text-center">
+            <BookOpen className="w-10 h-10 text-muted-foreground mb-3" />
+            <h4 className="font-semibold text-base mb-1">No Subjects Found</h4>
+            <p className="text-xs text-muted-foreground max-w-sm mb-4">
+              Add your first subject to start tracking attendance and configuring historical baselines.
+            </p>
+            {activeSemesterId && (
+              <Button size="sm" onClick={() => setShowSubjectModal(true)} className="gap-1.5 text-xs">
+                <Plus className="w-3.5 h-3.5" /> Add Subject
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {stats.map((subject) => {
+            const req = subject.requiredThreshold || 75;
+            const target = subject.personalTarget || req;
+            const meetsReq = subject.percentage >= req;
+            const meetsSafety = subject.percentage >= target;
+
+            return (
+              <Card
+                key={subject.id}
+                onClick={() => setSelectedSubjectId(subject.id)}
+                className="cursor-pointer transition-all hover:shadow-md hover:border-primary/50 group relative overflow-hidden"
+              >
+                {/* Subject color indicator strip */}
+                <div
+                  className="h-1.5 w-full absolute top-0 left-0"
+                  style={{ backgroundColor: subject.color || '#3b82f6' }}
                 />
-                <ReferenceLine
-                  y={defaultThreshold}
-                  stroke="#ef4444"
-                  strokeDasharray="3 3"
-                  label={{
-                    position: 'top',
-                    value: `${defaultThreshold}% Required`,
-                    fill: '#ef4444',
-                    fontSize: 12,
-                  }}
-                />
-                <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
-                  {chartData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={getColor(entry.status)} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </CardContent>
-      </Card>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {stats.map((subject) => {
-          const target = subject.targetPercentage || subject.requiredThreshold || 75;
+                <CardContent className="p-5 pt-6 space-y-4">
+                  {/* Card Header */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 mb-0.5">
+                        <h4 className="font-bold text-base text-foreground truncate group-hover:text-primary transition-colors">
+                          {subject.name}
+                        </h4>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        {subject.code && <span className="font-mono">{subject.code}</span>}
+                        <span>• Need {req}%</span>
+                      </div>
+                    </div>
 
-          return (
-            <Card key={subject.id} className="overflow-hidden">
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-lg font-bold">{subject.name}</CardTitle>
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="outline">{subject.type}</Badge>
-                    {subject.confidence === 'estimated' && (
-                      <Badge variant="secondary" className="text-[10px]">
-                        Estimated
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="flex items-end justify-between mb-2">
-                  <div className="text-3xl font-bold">{subject.percentage.toFixed(1)}%</div>
-                  <div className="text-sm text-muted-foreground">
-                    {subject.attended} / {subject.total} classes
-                  </div>
-                </div>
-
-                <Progress
-                  value={subject.percentage}
-                  className="h-2 mb-4"
-                  indicatorClassName={
-                    subject.status === 'safe'
-                      ? 'bg-green-500'
-                      : subject.status === 'warning'
-                      ? 'bg-yellow-500'
-                      : 'bg-red-500'
-                  }
-                />
-
-                <div className="flex flex-col gap-2 text-sm">
-                  <div className="flex items-center gap-2">
-                    {subject.status === 'safe' && (
-                      <>
-                        <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
-                        <span className="text-green-600 font-medium">Safe</span>
-                        <span className="text-muted-foreground ml-auto">
-                          Can miss: {subject.canMiss}
-                        </span>
-                      </>
-                    )}
-                    {subject.status === 'warning' && (
-                      <>
-                        <AlertTriangle className="w-4 h-4 text-yellow-500 shrink-0" />
-                        <span className="text-yellow-600 font-medium">Warning Buffer</span>
-                        <span className="text-muted-foreground ml-auto">
-                          {subject.canMiss > 0 ? `Can miss: ${subject.canMiss}` : `Need: ${subject.needed || 0}`}
-                        </span>
-                      </>
-                    )}
-                    {subject.status === 'danger' && (
-                      <>
-                        <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
-                        <span className="text-red-600 font-medium">Danger</span>
-                        <span className="text-muted-foreground ml-auto">
-                          {subject.needed !== null
-                            ? `Need: ${subject.needed} to reach ${target}%`
-                            : 'Unreachable'}
-                        </span>
-                      </>
-                    )}
+                    <ArrowRight className="w-4 h-4 text-muted-foreground/50 group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0 mt-1" />
                   </div>
 
-                  {subject.warnings && subject.warnings.length > 0 && (
-                    <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 p-2 rounded border border-amber-200 dark:border-amber-900 mt-1">
-                      {subject.warnings[0]}
+                  {/* Percentage & Count Display */}
+                  <div className="flex items-baseline justify-between">
+                    <div>
+                      <div
+                        className={`text-3xl font-black tracking-tight ${
+                          meetsSafety
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : meetsReq
+                            ? 'text-yellow-600 dark:text-yellow-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {subject.percentage.toFixed(1)}%
+                      </div>
+                      {!subject.isPercentageOnly && (
+                        <div className="text-xs text-muted-foreground mt-0.5">
+                          {subject.attended} / {subject.total} classes
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1">
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                          subject.confidence === 'verified'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : subject.confidence === 'estimated'
+                            ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {subject.confidence === 'verified'
+                          ? 'Verified'
+                          : subject.isPercentageOnly
+                          ? 'Percentage Only'
+                          : 'Estimated'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Bottom Action / Status Alert */}
+                  <div className="pt-2 border-t text-xs flex items-center justify-between text-muted-foreground">
+                    <span className="truncate">
+                      {subject.canMiss > 0 ? (
+                        <span className="text-emerald-600 font-medium">
+                          Can miss: {subject.canMiss} {subject.canMiss === 1 ? 'class' : 'classes'}
+                        </span>
+                      ) : subject.needed !== null && subject.needed > 0 ? (
+                        <span className="text-red-600 font-medium">
+                          Need: {subject.needed} to reach {target}%
+                        </span>
+                      ) : (
+                        <span>On track</span>
+                      )}
+                    </span>
+
+                    <span className="text-[11px] font-semibold text-primary group-hover:underline shrink-0">
+                      View Ledger →
+                    </span>
+                  </div>
+
+                  {/* Incomplete / Baseline Warning */}
+                  {subject.total === 0 && !subject.isPercentageOnly && (
+                    <div className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/30 p-2 rounded border border-amber-200/60 dark:border-amber-900/40">
+                      <Flag className="w-3 h-3 shrink-0" />
+                      <span>Set baseline to enable projections</span>
                     </div>
                   )}
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modals */}
+      {activeSemesterId && (
+        <NewSubjectModal
+          isOpen={showSubjectModal}
+          onClose={() => setShowSubjectModal(false)}
+          onSubjectCreated={refreshData}
+          semesterId={activeSemesterId}
+        />
+      )}
+
+      <NewSemesterModal
+        isOpen={showSemesterModal}
+        onClose={() => setShowSemesterModal(false)}
+        onSemesterCreated={refreshData}
+      />
     </div>
   );
 }

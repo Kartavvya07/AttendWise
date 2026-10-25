@@ -474,9 +474,9 @@ attendanceRouter.get('/subjects/:subjectId/stats', async (req: Request, res: Res
 });
 
 /**
- * GET /api/attendance/overview - Aggregated overview across all subjects in active semester
+ * GET /api/attendance/overview & GET /api/overview - Aggregated overview across all subjects in active semester
  */
-attendanceRouter.get('/overview', async (req: Request, res: Response) => {
+attendanceRouter.get(['/overview', '/attendance/overview'], async (req: Request, res: Response) => {
   try {
     // 1. Fetch user's active semester
     const [activeSemester] = await db

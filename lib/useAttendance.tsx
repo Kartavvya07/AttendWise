@@ -35,6 +35,8 @@ export interface SubjectStats {
   status: 'safe' | 'warning' | 'danger';
   confidence: 'verified' | 'estimated' | 'unverified';
   warnings: string[];
+  isPercentageOnly?: boolean;
+  color?: string;
 }
 
 export interface ServerSubject {
@@ -69,6 +71,10 @@ interface AttendanceContextType {
   timetable: ClassSchedule[];
   isLoading: boolean;
   hasLocalDataToMigrate: boolean;
+  activeSemesterId: string | null;
+  activeSemesterName: string | null;
+  selectedSubjectId: string | null;
+  setSelectedSubjectId: (id: string | null) => void;
   logAttendance: (
     scheduleId: string,
     subjectId: string,
@@ -141,6 +147,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   const [serverSessions, setServerSessions] = useState<ServerSession[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [activeSemesterId, setActiveSemesterId] = useState<string | null>(null);
+  const [activeSemesterName, setActiveSemesterName] = useState<string | null>(null);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
 
   // Check if un-migrated local storage data exists
   const hasLocalDataToMigrate =
@@ -165,6 +173,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       setServerSubjects([]);
       setServerStats([]);
       setServerSessions([]);
+      setActiveSemesterId(null);
+      setActiveSemesterName(null);
       return;
     }
 
@@ -181,6 +191,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
       if (overviewRes.activeSemester) {
         setActiveSemesterId(overviewRes.activeSemester.id);
+        setActiveSemesterName(overviewRes.activeSemester.name);
       }
 
       // If user has no subjects on the server yet, automatically seed initial subjects into their semester
@@ -215,7 +226,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
         // Re-fetch seeded overview
         const refetched = await api.get<{
-          activeSemester: { id: string } | null;
+          activeSemester: { id: string; name: string } | null;
           overview: Array<{ subject: ServerSubject; summary: any }>;
         }>('/api/attendance/overview');
         mapOverviewToStats(refetched.overview);
@@ -236,10 +247,12 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   function mapOverviewToStats(overview: Array<{ subject: ServerSubject; summary: any }>) {
     const subjs: ServerSubject[] = [];
     const stats: SubjectStats[] = [];
+    const palette = ['#3b82f6', '#0ea5e9', '#10b981', '#14b8a6', '#8b5cf6', '#f59e0b', '#ef4444', '#ec4899'];
 
     overview.forEach(({ subject, summary }) => {
       subjs.push(subject);
       const isPercentageOnly = summary.confidence === 'estimated' && summary.reportedPercentage !== undefined;
+      const colorIndex = Math.abs(subject.name.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)) % palette.length;
 
       stats.push({
         id: subject.id,
@@ -258,6 +271,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         status: summary.status,
         confidence: summary.confidence,
         warnings: summary.warnings || (summary.warning ? [summary.warning] : []),
+        isPercentageOnly,
+        color: palette[colorIndex],
       });
     });
 
@@ -639,6 +654,10 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         timetable,
         isLoading,
         hasLocalDataToMigrate,
+        activeSemesterId,
+        activeSemesterName,
+        selectedSubjectId,
+        setSelectedSubjectId,
         logAttendance,
         deleteLog,
         getSubjectStats,
