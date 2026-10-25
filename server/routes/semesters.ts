@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, desc } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { semesters } from '../db/schema/index.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -31,7 +31,7 @@ semestersRouter.get('/', async (req: Request, res: Response) => {
       .select()
       .from(semesters)
       .where(eq(semesters.userId, req.user!.id))
-      .orderBy(semesters.startDate);
+      .orderBy(desc(semesters.createdAt));
 
     return res.status(200).json({ semesters: userSemesters });
   } catch (error) {
@@ -56,6 +56,14 @@ semestersRouter.post('/', async (req: Request, res: Response) => {
   const data = parseResult.data;
 
   try {
+    // If new semester is active, archive any currently active semesters for this user
+    if (data.status === 'active') {
+      await db
+        .update(semesters)
+        .set({ status: 'archived', updatedAt: new Date() })
+        .where(and(eq(semesters.userId, req.user!.id), eq(semesters.status, 'active')));
+    }
+
     const [newSemester] = await db
       .insert(semesters)
       .values({
@@ -73,6 +81,67 @@ semestersRouter.post('/', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error creating semester:', error);
     return res.status(500).json({ error: 'Failed to create semester' });
+  }
+});
+
+/**
+ * PATCH /api/semesters/:id - Update or activate a semester
+ */
+semestersRouter.patch('/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+
+  const updateSemesterSchema = z.object({
+    institutionName: z.string().trim().max(200).optional(),
+    academicYear: z.string().trim().min(4).max(50).optional(),
+    name: z.string().trim().min(1).max(100).optional(),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    status: z.enum(['active', 'upcoming', 'archived']).optional(),
+  });
+
+  const parseResult = updateSemesterSchema.safeParse(req.body);
+  if (!parseResult.success) {
+    return res.status(400).json({
+      error: 'Validation failed',
+      details: parseResult.error.flatten().fieldErrors,
+    });
+  }
+
+  const data = parseResult.data;
+
+  try {
+    // Verify ownership
+    const [existing] = await db
+      .select()
+      .from(semesters)
+      .where(and(eq(semesters.id, id), eq(semesters.userId, req.user!.id)))
+      .limit(1);
+
+    if (!existing) {
+      return res.status(404).json({ error: 'Semester not found' });
+    }
+
+    // If activating this semester, archive any other active semesters
+    if (data.status === 'active') {
+      await db
+        .update(semesters)
+        .set({ status: 'archived', updatedAt: new Date() })
+        .where(and(eq(semesters.userId, req.user!.id), eq(semesters.status, 'active')));
+    }
+
+    const [updated] = await db
+      .update(semesters)
+      .set({
+        ...data,
+        updatedAt: new Date(),
+      })
+      .where(eq(semesters.id, id))
+      .returning();
+
+    return res.status(200).json({ semester: updated });
+  } catch (error) {
+    console.error('Error updating semester:', error);
+    return res.status(500).json({ error: 'Failed to update semester' });
   }
 });
 

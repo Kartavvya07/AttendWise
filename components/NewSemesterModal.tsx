@@ -7,7 +7,7 @@ import { api } from '@/src/lib/api';
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onSemesterCreated: () => void;
+  onSemesterCreated: (semester?: { id: string; name: string }) => void;
 }
 
 export function NewSemesterModal({
@@ -40,7 +40,7 @@ export function NewSemesterModal({
     setError(null);
 
     try {
-      await api.post('/api/semesters', {
+      const res = await api.post<{ semester: { id: string; name: string } }>('/api/semesters', {
         institutionName: institutionName.trim() || undefined,
         academicYear: academicYear.trim(),
         name: name.trim(),
@@ -49,7 +49,7 @@ export function NewSemesterModal({
         status: 'active',
       });
 
-      onSemesterCreated();
+      onSemesterCreated(res.semester);
       onClose();
     } catch (err: any) {
       setError(err.message || 'Failed to create semester');

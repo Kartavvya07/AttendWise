@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAttendance, type SubjectStats } from '@/lib/useAttendance';
+import { useAttendance } from '@/lib/useAttendance';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import {
   CalendarDays,
   Flag,
   BookOpen,
+  Archive,
 } from 'lucide-react';
 import {
   BarChart,
@@ -36,8 +37,12 @@ export function Dashboard() {
     hasLocalDataToMigrate,
     migrateLocalDataToServer,
     isLoading,
+    semesters,
+    activeSemester,
     activeSemesterId,
     activeSemesterName,
+    selectSemester,
+    archiveSemester,
     selectedSubjectId,
     setSelectedSubjectId,
     refreshData,
@@ -96,21 +101,81 @@ export function Dashboard() {
     }
   };
 
+  const handleArchive = async () => {
+    if (!activeSemesterId) return;
+    if (confirm(`Archive semester "${activeSemesterName}"? It will remain accessible via the switcher.`)) {
+      await archiveSemester(activeSemesterId);
+    }
+  };
+
   return (
     <div className="space-y-8 animate-in fade-in duration-150">
-      {/* Semester Controls Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <CalendarDays className="w-5 h-5 text-primary" />
-            {activeSemesterName || 'Current Semester'}
-          </h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Real-time deterministic attendance metrics & ledger
-          </p>
+      {/* Semester Controls & Visibility Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
+              <CalendarDays className="w-5 h-5 text-primary" />
+              {activeSemesterName || 'Current Semester'}
+            </h2>
+            {activeSemester && (
+              <Badge
+                variant="outline"
+                className={
+                  activeSemester.status === 'active'
+                    ? 'border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 text-[10px]'
+                    : 'text-muted-foreground text-[10px]'
+                }
+              >
+                {activeSemester.status === 'active' ? 'Active Term' : 'Archived Term'}
+              </Badge>
+            )}
+          </div>
+          {activeSemester && (
+            <p className="text-xs text-muted-foreground">
+              {activeSemester.academicYear}
+              {activeSemester.institutionName && ` • ${activeSemester.institutionName}`}
+              {activeSemester.startDate && activeSemester.endDate && (
+                <span className="hidden sm:inline">
+                  {' '}
+                  ({activeSemester.startDate} to {activeSemester.endDate})
+                </span>
+              )}
+            </p>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Semester Switcher Dropdown */}
+          {semesters.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <select
+                value={activeSemesterId || ''}
+                onChange={(e) => selectSemester(e.target.value)}
+                className="text-xs border rounded-md px-3 py-1.5 bg-background font-medium focus:ring-1 focus:ring-primary focus:outline-none"
+              >
+                {semesters.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.academicYear}){s.status === 'archived' ? ' [Archived]' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {activeSemester && activeSemester.status === 'active' && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleArchive}
+              title="Archive Semester"
+              className="text-xs gap-1 text-muted-foreground hover:text-foreground"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Archive</span>
+            </Button>
+          )}
+
           <Button
             variant="outline"
             size="sm"
@@ -172,7 +237,7 @@ export function Dashboard() {
           <CardContent className="p-5 flex items-center justify-between flex-wrap gap-4">
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Overall Term Attendance
+                Overall Term Attendance ({activeSemesterName})
               </div>
               <div className="flex items-baseline gap-3 mt-1">
                 <span
@@ -257,7 +322,9 @@ export function Dashboard() {
       {/* Subjects Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="font-bold text-lg tracking-tight">Enrolled Subjects</h3>
+          <h3 className="font-bold text-lg tracking-tight">
+            Subjects ({activeSemesterName || 'Current'})
+          </h3>
           <p className="text-xs text-muted-foreground">
             Click any card to inspect the subject ledger and historical baseline.
           </p>
@@ -281,13 +348,16 @@ export function Dashboard() {
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center p-12 text-center">
             <BookOpen className="w-10 h-10 text-muted-foreground mb-3" />
-            <h4 className="font-semibold text-base mb-1">No Subjects Found</h4>
+            <h4 className="font-semibold text-base mb-1">
+              No Subjects in {activeSemesterName || 'this semester'}
+            </h4>
             <p className="text-xs text-muted-foreground max-w-sm mb-4">
-              Add your first subject to start tracking attendance and configuring historical baselines.
+              Add your first subject to this semester to begin tracking attendance and configuring
+              baselines.
             </p>
             {activeSemesterId && (
               <Button size="sm" onClick={() => setShowSubjectModal(true)} className="gap-1.5 text-xs">
-                <Plus className="w-3.5 h-3.5" /> Add Subject
+                <Plus className="w-3.5 h-3.5" /> Add Subject to {activeSemesterName}
               </Button>
             )}
           </CardContent>
@@ -410,7 +480,7 @@ export function Dashboard() {
         <NewSubjectModal
           isOpen={showSubjectModal}
           onClose={() => setShowSubjectModal(false)}
-          onSubjectCreated={refreshData}
+          onSubjectCreated={() => refreshData(activeSemesterId)}
           semesterId={activeSemesterId}
         />
       )}
@@ -418,7 +488,13 @@ export function Dashboard() {
       <NewSemesterModal
         isOpen={showSemesterModal}
         onClose={() => setShowSemesterModal(false)}
-        onSemesterCreated={refreshData}
+        onSemesterCreated={async (newSem) => {
+          if (newSem?.id) {
+            await selectSemester(newSem.id);
+          } else {
+            await refreshData();
+          }
+        }}
       />
     </div>
   );

@@ -53,6 +53,17 @@ export interface ServerSubject {
   isArchived: boolean;
 }
 
+export interface ServerSemester {
+  id: string;
+  institutionName?: string;
+  academicYear: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  status: 'active' | 'upcoming' | 'archived';
+  createdAt?: string;
+}
+
 export interface ServerSession {
   id: string;
   subjectId: string;
@@ -68,6 +79,8 @@ interface AttendanceContextType {
   logs: AttendanceLog[];
   subjects: LocalSubject[];
   serverSubjects: ServerSubject[];
+  semesters: ServerSemester[];
+  activeSemester: ServerSemester | null;
   timetable: ClassSchedule[];
   isLoading: boolean;
   hasLocalDataToMigrate: boolean;
@@ -75,6 +88,8 @@ interface AttendanceContextType {
   activeSemesterName: string | null;
   selectedSubjectId: string | null;
   setSelectedSubjectId: (id: string | null) => void;
+  selectSemester: (semesterId: string) => Promise<void>;
+  archiveSemester: (semesterId: string) => Promise<void>;
   logAttendance: (
     scheduleId: string,
     subjectId: string,
@@ -96,7 +111,7 @@ interface AttendanceContextType {
   ) => Promise<void>;
   resetAllData: () => Promise<void>;
   migrateLocalDataToServer: () => Promise<{ success: boolean; message: string }>;
-  refreshData: () => Promise<void>;
+  refreshData: (targetSemesterId?: string) => Promise<void>;
 }
 
 const AttendanceContext = createContext<AttendanceContextType | null>(null);
@@ -145,6 +160,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   const [serverSubjects, setServerSubjects] = useState<ServerSubject[]>([]);
   const [serverStats, setServerStats] = useState<SubjectStats[]>([]);
   const [serverSessions, setServerSessions] = useState<ServerSession[]>([]);
+  const [semesters, setSemesters] = useState<ServerSemester[]>([]);
+  const [activeSemester, setActiveSemester] = useState<ServerSemester | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [activeSemesterId, setActiveSemesterId] = useState<string | null>(null);
   const [activeSemesterName, setActiveSemesterName] = useState<string | null>(null);
@@ -166,13 +183,15 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   }, [localLogs, localSubjects, user]);
 
   /**
-   * Refreshes server-backed data (subjects, active semester, and computed stats)
+   * Refreshes server-backed data (semesters, subjects for selected semester, and computed stats)
    */
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (targetSemesterId?: string) => {
     if (!user) {
       setServerSubjects([]);
       setServerStats([]);
       setServerSessions([]);
+      setSemesters([]);
+      setActiveSemester(null);
       setActiveSemesterId(null);
       setActiveSemesterName(null);
       return;
@@ -180,22 +199,39 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
     setIsLoading(true);
     try {
-      // 1. Fetch overview from server
+      // 1. Fetch user's semesters
+      const semRes = await api.get<{ semesters: ServerSemester[] }>('/api/semesters');
+      const allSemesters = semRes.semesters || [];
+      setSemesters(allSemesters);
+
+      // Determine which semester to fetch
+      const activeFromList = allSemesters.find((s) => s.status === 'active') || allSemesters[0];
+      const targetId = targetSemesterId || activeSemesterId || activeFromList?.id;
+
+      // 2. Fetch overview from server for target semester
+      const overviewUrl = targetId
+        ? `/api/attendance/overview?semesterId=${targetId}`
+        : '/api/attendance/overview';
       const overviewRes = await api.get<{
-        activeSemester: { id: string; name: string } | null;
+        activeSemester: ServerSemester | null;
         overview: Array<{
           subject: ServerSubject;
           summary: any;
         }>;
-      }>('/api/attendance/overview');
+      }>(overviewUrl);
 
       if (overviewRes.activeSemester) {
+        setActiveSemester(overviewRes.activeSemester);
         setActiveSemesterId(overviewRes.activeSemester.id);
         setActiveSemesterName(overviewRes.activeSemester.name);
+      } else {
+        setActiveSemester(null);
+        setActiveSemesterId(null);
+        setActiveSemesterName(null);
       }
 
       // If user has no subjects on the server yet, automatically seed initial subjects into their semester
-      if (overviewRes.overview.length === 0 && overviewRes.activeSemester) {
+      if (overviewRes.overview.length === 0 && overviewRes.activeSemester && allSemesters.length <= 1) {
         const semesterId = overviewRes.activeSemester.id;
         for (const initSubj of initialSubjects) {
           try {
@@ -226,15 +262,15 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
         // Re-fetch seeded overview
         const refetched = await api.get<{
-          activeSemester: { id: string; name: string } | null;
+          activeSemester: ServerSemester | null;
           overview: Array<{ subject: ServerSubject; summary: any }>;
-        }>('/api/attendance/overview');
+        }>(overviewUrl);
         mapOverviewToStats(refetched.overview);
       } else {
         mapOverviewToStats(overviewRes.overview);
       }
 
-      // 2. Fetch recent sessions
+      // 3. Fetch recent sessions
       const sessionsRes = await api.get<{ sessions: ServerSession[] }>('/api/sessions');
       setServerSessions(sessionsRes.sessions);
     } catch (err) {
@@ -242,7 +278,17 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
-  }, [user]);
+  }, [user, activeSemesterId]);
+
+  const selectSemester = async (semesterId: string) => {
+    setActiveSemesterId(semesterId);
+    await refreshData(semesterId);
+  };
+
+  const archiveSemester = async (semesterId: string) => {
+    await api.patch(`/api/semesters/${semesterId}`, { status: 'archived' });
+    await refreshData();
+  };
 
   function mapOverviewToStats(overview: Array<{ subject: ServerSubject; summary: any }>) {
     const subjs: ServerSubject[] = [];
@@ -651,6 +697,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         logs: effectiveLogs,
         subjects: effectiveSubjects,
         serverSubjects,
+        semesters,
+        activeSemester,
         timetable,
         isLoading,
         hasLocalDataToMigrate,
@@ -658,6 +706,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         activeSemesterName,
         selectedSubjectId,
         setSelectedSubjectId,
+        selectSemester,
+        archiveSemester,
         logAttendance,
         deleteLog,
         getSubjectStats,

@@ -478,25 +478,46 @@ attendanceRouter.get('/subjects/:subjectId/stats', async (req: Request, res: Res
  */
 attendanceRouter.get(['/overview', '/attendance/overview'], async (req: Request, res: Response) => {
   try {
-    // 1. Fetch user's active semester
-    const [activeSemester] = await db
-      .select()
-      .from(semesters)
-      .where(and(eq(semesters.userId, req.user!.id), eq(semesters.status, 'active')))
-      .limit(1);
+    const { semesterId } = req.query;
 
-    if (!activeSemester) {
-      return res.status(200).json({ activeSemester: null, subjects: [] });
+    let targetSemester;
+    if (semesterId && typeof semesterId === 'string') {
+      [targetSemester] = await db
+        .select()
+        .from(semesters)
+        .where(and(eq(semesters.id, semesterId), eq(semesters.userId, req.user!.id)))
+        .limit(1);
+    } else {
+      [targetSemester] = await db
+        .select()
+        .from(semesters)
+        .where(and(eq(semesters.userId, req.user!.id), eq(semesters.status, 'active')))
+        .orderBy(desc(semesters.createdAt))
+        .limit(1);
+
+      // If no active semester found, fallback to latest created semester
+      if (!targetSemester) {
+        [targetSemester] = await db
+          .select()
+          .from(semesters)
+          .where(eq(semesters.userId, req.user!.id))
+          .orderBy(desc(semesters.createdAt))
+          .limit(1);
+      }
     }
 
-    // 2. Fetch subjects for active semester
+    if (!targetSemester) {
+      return res.status(200).json({ activeSemester: null, overview: [] });
+    }
+
+    // 2. Fetch subjects for target semester
     const userSubjects = await db
       .select()
       .from(subjects)
       .where(
         and(
           eq(subjects.userId, req.user!.id),
-          eq(subjects.semesterId, activeSemester.id),
+          eq(subjects.semesterId, targetSemester.id),
           eq(subjects.isArchived, false)
         )
       )
@@ -514,7 +535,7 @@ attendanceRouter.get(['/overview', '/attendance/overview'], async (req: Request,
     const validStats = statsResults.filter(Boolean);
 
     return res.status(200).json({
-      activeSemester,
+      activeSemester: targetSemester,
       overview: validStats,
     });
   } catch (error) {
