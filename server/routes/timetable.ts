@@ -10,19 +10,78 @@ export const timetableRouter = Router();
 // Enforce authentication across all timetable endpoints
 timetableRouter.use(requireAuth);
 
-const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+export function parseAndNormalizeTime(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim();
+
+  // Standard 24h format HH:mm or H:mm (optional seconds)
+  const match24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (match24) {
+    const hours = parseInt(match24[1], 10);
+    const minutes = parseInt(match24[2], 10);
+    if (hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+      return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+    }
+  }
+
+  // 12h format with AM/PM (e.g., "09:00 AM", "9:00am", "12:30 pm", "2:15PM")
+  const match12 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([aApP][mM])$/i);
+  if (match12) {
+    let hours = parseInt(match12[1], 10);
+    const minutes = parseInt(match12[2], 10);
+    const meridian = match12[3].toUpperCase();
+
+    if (hours >= 1 && hours <= 12 && minutes >= 0 && minutes <= 59) {
+      if (meridian === 'AM') {
+        if (hours === 12) hours = 0;
+      } else if (meridian === 'PM') {
+        if (hours !== 12) hours += 12;
+      }
+      return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+    }
+  }
+
+  return null;
+}
+
+const timeField = z.string().transform((val, ctx) => {
+  const normalized = parseAndNormalizeTime(val);
+  if (!normalized) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Must be a valid time in HH:mm or HH:mm AM/PM format (e.g. 09:00 or 09:00 AM)',
+    });
+    return z.NEVER;
+  }
+  return normalized;
+});
+
+const optionalTimeField = z.string().optional().transform((val, ctx) => {
+  if (!val) return undefined;
+  const normalized = parseAndNormalizeTime(val);
+  if (!normalized) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Must be a valid time in HH:mm or HH:mm AM/PM format (e.g. 09:00 or 09:00 AM)',
+    });
+    return z.NEVER;
+  }
+  return normalized;
+});
 
 const createTimetableSchema = z
   .object({
-    semesterId: z.string().uuid(),
-    subjectId: z.string().uuid(),
-    dayOfWeek: z.number().int().min(0).max(6), // 0 = Sun, 1 = Mon, ..., 6 = Sat
-    startTime: z.string().regex(timeRegex, 'Must be HH:mm (e.g. 08:55)'),
-    endTime: z.string().regex(timeRegex, 'Must be HH:mm (e.g. 09:50)'),
-    room: z.string().trim().max(50).optional().nullable(),
-    sessionType: z.enum(['Theory', 'Lab', 'Tutorial', 'Seminar']).default('Theory'),
-    periodNumber: z.number().int().min(1).max(20).default(1),
-    notes: z.string().trim().max(500).optional().nullable(),
+    semesterId: z.string().uuid({ message: 'Valid semester UUID is required' }),
+    subjectId: z.string().uuid({ message: 'Valid subject UUID is required' }),
+    dayOfWeek: z.coerce.number().int().min(0, { message: 'Day of week must be between 0 (Sun) and 6 (Sat)' }).max(6),
+    startTime: timeField,
+    endTime: timeField,
+    room: z.string().trim().max(50, { message: 'Room name cannot exceed 50 characters' }).optional().nullable(),
+    sessionType: z.enum(['Theory', 'Lab', 'Tutorial', 'Seminar'], {
+      message: 'Session type must be Theory, Lab, Tutorial, or Seminar',
+    }).default('Theory'),
+    periodNumber: z.coerce.number().int().min(1, { message: 'Period slot must be at least 1' }).max(20, { message: 'Period slot cannot exceed 20' }).default(1),
+    notes: z.string().trim().max(500, { message: 'Notes cannot exceed 500 characters' }).optional().nullable(),
   })
   .refine((data) => data.endTime > data.startTime, {
     message: 'End time must be after start time',
@@ -31,14 +90,14 @@ const createTimetableSchema = z
 
 const updateTimetableSchema = z
   .object({
-    semesterId: z.string().uuid().optional(),
-    subjectId: z.string().uuid().optional(),
-    dayOfWeek: z.number().int().min(0).max(6).optional(),
-    startTime: z.string().regex(timeRegex, 'Must be HH:mm').optional(),
-    endTime: z.string().regex(timeRegex, 'Must be HH:mm').optional(),
+    semesterId: z.string().uuid({ message: 'Valid semester UUID is required' }).optional(),
+    subjectId: z.string().uuid({ message: 'Valid subject UUID is required' }).optional(),
+    dayOfWeek: z.coerce.number().int().min(0).max(6).optional(),
+    startTime: optionalTimeField,
+    endTime: optionalTimeField,
     room: z.string().trim().max(50).optional().nullable(),
     sessionType: z.enum(['Theory', 'Lab', 'Tutorial', 'Seminar']).optional(),
-    periodNumber: z.number().int().min(1).max(20).optional(),
+    periodNumber: z.coerce.number().int().min(1).max(20).optional(),
     notes: z.string().trim().max(500).optional().nullable(),
   })
   .refine(
@@ -139,6 +198,21 @@ timetableRouter.get('/', async (req: Request, res: Response) => {
   }
 });
 
+function formatValidationErrors(error: z.ZodError): string {
+  const flattened = error.flatten();
+  const fieldErrors = flattened.fieldErrors as Record<string, string[] | undefined>;
+  const messages: string[] = [];
+  for (const [field, errs] of Object.entries(fieldErrors)) {
+    if (Array.isArray(errs) && errs.length > 0) {
+      messages.push(`${field}: ${errs.join(', ')}`);
+    }
+  }
+  if (flattened.formErrors && flattened.formErrors.length > 0) {
+    messages.push(...flattened.formErrors);
+  }
+  return messages.length > 0 ? messages.join('; ') : 'Validation failed';
+}
+
 /**
  * POST /api/timetable
  * Creates a recurring weekly timetable entry.
@@ -150,7 +224,7 @@ timetableRouter.post('/', async (req: Request, res: Response) => {
 
   if (!parseResult.success) {
     return res.status(400).json({
-      error: 'Validation failed',
+      error: formatValidationErrors(parseResult.error),
       details: parseResult.error.flatten().fieldErrors,
     });
   }
@@ -260,7 +334,7 @@ timetableRouter.put('/:id', async (req: Request, res: Response) => {
   const parseResult = updateTimetableSchema.safeParse(req.body);
   if (!parseResult.success) {
     return res.status(400).json({
-      error: 'Validation failed',
+      error: formatValidationErrors(parseResult.error),
       details: parseResult.error.flatten().fieldErrors,
     });
   }

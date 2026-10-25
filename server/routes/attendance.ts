@@ -280,15 +280,58 @@ attendanceRouter.get('/sessions', async (req: Request, res: Response) => {
     }
 
     const sessionsList = await db
-      .select()
+      .select({
+        id: classSessions.id,
+        subjectId: classSessions.subjectId,
+        subjectName: subjects.name,
+        subjectCode: subjects.code,
+        subjectType: subjects.type,
+        sessionDate: classSessions.sessionDate,
+        periodNumber: classSessions.periodNumber,
+        startTime: classSessions.startTime,
+        endTime: classSessions.endTime,
+        status: classSessions.status,
+        outcome: classSessions.outcome,
+        units: classSessions.units,
+        sourceType: classSessions.sourceType,
+        notes: classSessions.notes,
+        createdAt: classSessions.createdAt,
+        updatedAt: classSessions.updatedAt,
+      })
       .from(classSessions)
+      .leftJoin(subjects, eq(classSessions.subjectId, subjects.id))
       .where(and(...conditions))
-      .orderBy(desc(classSessions.sessionDate), classSessions.periodNumber);
+      .orderBy(desc(classSessions.sessionDate), desc(classSessions.periodNumber));
 
     return res.status(200).json({ sessions: sessionsList });
   } catch (error) {
     console.error('Error fetching sessions:', error);
     return res.status(500).json({ error: 'Failed to retrieve class sessions' });
+  }
+});
+
+/**
+ * DELETE /api/sessions/:id - Remove a session from the ledger
+ */
+attendanceRouter.delete('/sessions/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+
+  try {
+    const [existing] = await db
+      .select()
+      .from(classSessions)
+      .where(and(eq(classSessions.id, id), eq(classSessions.userId, req.user!.id)))
+      .limit(1);
+
+    if (!existing) {
+      return res.status(404).json({ error: 'Session not found' });
+    }
+
+    await db.delete(classSessions).where(eq(classSessions.id, id));
+    return res.status(200).json({ success: true, message: 'Class session removed' });
+  } catch (error) {
+    console.error('Error deleting session:', error);
+    return res.status(500).json({ error: 'Failed to delete session' });
   }
 });
 

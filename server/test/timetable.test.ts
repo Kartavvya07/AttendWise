@@ -526,4 +526,93 @@ describe('Timetable API: CRUD, Overlaps, Multi-period & Tenant Isolation', () =>
       .set('Cookie', cookieA);
     expect(checkArchivedAgain.body.semester.status).toBe('archived');
   });
+
+  it('14. Bug 1 Regression: Allows Monday 09:00 AM – 09:55 AM timetable creation and normalizes 12h/24h times', async () => {
+    // Exact user scenario:
+    // Day: Monday (1)
+    // Subject: Chemistry in Semester 2 (Lab)
+    // Start: 09:00 AM
+    // End: 09:55 AM
+    // Session Type: Theory
+    // Period Slot: 1
+    const createRes = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 1, // Monday
+        startTime: '09:00 AM',
+        endTime: '09:55 AM',
+        sessionType: 'Theory',
+        periodNumber: 1,
+        room: '',
+        notes: '',
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.entry).toBeDefined();
+    // Normalized to 24h
+    expect(createRes.body.entry.startTime).toBe('09:00');
+    expect(createRes.body.entry.endTime).toBe('09:55');
+    expect(createRes.body.entry.periodNumber).toBe(1);
+    expect(createRes.body.entry.dayOfWeek).toBe(1);
+
+    const entryId = createRes.body.entry.id;
+
+    // Verify editing works
+    const editRes = await request(app)
+      .put(`/api/timetable/${entryId}`)
+      .set('Cookie', cookieA)
+      .send({
+        startTime: '10:00 AM',
+        endTime: '10:55 AM',
+        room: 'Lab 302',
+      });
+    expect(editRes.status).toBe(200);
+    expect(editRes.body.entry.startTime).toBe('10:00');
+    expect(editRes.body.entry.endTime).toBe('10:55');
+    expect(editRes.body.entry.room).toBe('Lab 302');
+
+    // Verify deleting works
+    const delRes = await request(app)
+      .delete(`/api/timetable/${entryId}`)
+      .set('Cookie', cookieA);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.success).toBe(true);
+  });
+
+  it('15. Bug 1 Regression: Returns actionable human-readable validation errors instead of generic message', async () => {
+    // Submit invalid time format
+    const invalidTimeRes = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 1,
+        startTime: 'not-a-time',
+        endTime: '09:55 AM',
+      });
+
+    expect(invalidTimeRes.status).toBe(400);
+    expect(invalidTimeRes.body.error).toContain('startTime');
+    expect(invalidTimeRes.body.error).toContain('valid time');
+    expect(invalidTimeRes.body.details).toBeDefined();
+
+    // Submit invalid end time earlier than start time
+    const invalidOrderRes = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 1,
+        startTime: '11:00 AM',
+        endTime: '10:00 AM',
+      });
+
+    expect(invalidOrderRes.status).toBe(400);
+    expect(invalidOrderRes.body.error).toContain('End time must be after start time');
+  });
 });

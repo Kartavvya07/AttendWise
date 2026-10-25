@@ -231,4 +231,40 @@ describe('Attendance API Ledger, Corrections & Authorization', () => {
     const subjectIds = listRes.body.subjects.map((s: any) => s.id);
     expect(subjectIds).not.toContain(subject1Id);
   });
+
+  it('Bug 2 Regression: GET /api/sessions returns human-readable subject metadata and DELETE /api/sessions/:id functions cleanly', async () => {
+    // 1. Fetch sessions for User 1
+    const sessionsRes = await request(app).get('/api/sessions').set('Cookie', cookie1);
+    expect(sessionsRes.status).toBe(200);
+    expect(sessionsRes.body.sessions).toBeDefined();
+    expect(sessionsRes.body.sessions.length).toBeGreaterThan(0);
+
+    const session = sessionsRes.body.sessions.find((s: any) => s.subjectId === subject1Id);
+    expect(session).toBeDefined();
+    // Verify subject metadata is joined and returned
+    expect(session.subjectName).toBe('Applied Physics');
+    expect(session.subjectCode).toBe('PHY101');
+    expect(session.subjectType).toBe('Theory');
+    expect(session.periodNumber).toBeDefined();
+    // Verify subjectName is NOT a UUID
+    expect(session.subjectName).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+
+    // 2. Tenant isolation on deletion: User 2 cannot delete User 1's session
+    const deleteByOther = await request(app)
+      .delete(`/api/sessions/${session.id}`)
+      .set('Cookie', cookie2);
+    expect(deleteByOther.status).toBe(404);
+
+    // 3. User 1 deletes their own session
+    const deleteRes = await request(app)
+      .delete(`/api/sessions/${session.id}`)
+      .set('Cookie', cookie1);
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.success).toBe(true);
+
+    // Verify session is removed
+    const afterDelete = await request(app).get('/api/sessions').set('Cookie', cookie1);
+    const deletedSession = afterDelete.body.sessions.find((s: any) => s.id === session.id);
+    expect(deletedSession).toBeUndefined();
+  });
 });

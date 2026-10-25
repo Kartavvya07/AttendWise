@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import type React from 'react';
 import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
 import { Button } from '@/components/ui/button';
@@ -59,12 +59,15 @@ export function TimetableModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const prevOpenRef = useRef(false);
 
   // Available subjects for current semester
-  const availableSubjects = serverSubjects.length > 0 ? serverSubjects : subjects;
+  const availableSubjects = useMemo(() => {
+    return serverSubjects.length > 0 ? serverSubjects : subjects;
+  }, [serverSubjects, subjects]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !prevOpenRef.current) {
       if (initialEntry) {
         setSubjectId(initialEntry.subjectId);
         setDayOfWeek(initialEntry.dayOfWeek ?? initialEntry.day ?? 1);
@@ -86,14 +89,35 @@ export function TimetableModal({
       }
       setErrorMessage(null);
       setConfirmDelete(false);
+    } else if (isOpen && !subjectId && availableSubjects.length > 0 && !initialEntry) {
+      setSubjectId(availableSubjects[0].id);
     }
-  }, [isOpen, initialEntry, defaultDayOfWeek, availableSubjects]);
+    prevOpenRef.current = isOpen;
+  }, [isOpen, initialEntry, defaultDayOfWeek, availableSubjects, subjectId]);
+
+  function parseTimeToMinutes(timeStr: string): number | null {
+    if (!timeStr) return null;
+    const match24 = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (match24) {
+      return parseInt(match24[1], 10) * 60 + parseInt(match24[2], 10);
+    }
+    const match12 = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*([aApP][mM])$/i);
+    if (match12) {
+      let h = parseInt(match12[1], 10);
+      const m = parseInt(match12[2], 10);
+      const meridian = match12[3].toUpperCase();
+      if (meridian === 'AM' && h === 12) h = 0;
+      if (meridian === 'PM' && h !== 12) h += 12;
+      return h * 60 + m;
+    }
+    return null;
+  }
 
   // Quick duration helper: calculates end time based on start time + minutes
   const applyDuration = (minutes: number) => {
-    if (!startTime || !startTime.includes(':')) return;
-    const [hStr, mStr] = startTime.split(':');
-    let totalMins = parseInt(hStr, 10) * 60 + parseInt(mStr, 10) + minutes;
+    const startMins = parseTimeToMinutes(startTime);
+    if (startMins === null) return;
+    let totalMins = startMins + minutes;
     // Clamp to 23:59 max
     totalMins = Math.min(totalMins, 23 * 60 + 59);
     const endH = Math.floor(totalMins / 60)
@@ -117,7 +141,14 @@ export function TimetableModal({
       return;
     }
 
-    if (endTime <= startTime) {
+    const startMinutes = parseTimeToMinutes(startTime);
+    const endMinutes = parseTimeToMinutes(endTime);
+    if (startMinutes === null || endMinutes === null) {
+      setErrorMessage('Start and end times must be valid times (e.g. 09:00 or 09:00 AM).');
+      return;
+    }
+
+    if (endMinutes <= startMinutes) {
       setErrorMessage('End time must be later than start time.');
       return;
     }

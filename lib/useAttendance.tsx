@@ -4,6 +4,7 @@ import {
   useState,
   useEffect,
   useCallback,
+  useMemo,
   type ReactNode,
 } from 'react';
 import {
@@ -67,12 +68,17 @@ export interface ServerSemester {
 export interface ServerSession {
   id: string;
   subjectId: string;
+  subjectName?: string | null;
+  subjectCode?: string | null;
+  subjectType?: string | null;
   sessionDate: string;
   periodNumber: number;
+  startTime?: string | null;
+  endTime?: string | null;
   status: 'scheduled' | 'conducted' | 'cancelled';
   outcome: 'attended' | 'absent' | 'cancelled' | 'unknown';
   units: number;
-  notes?: string;
+  notes?: string | null;
 }
 
 export interface ServerTimetableEntry {
@@ -357,6 +363,23 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         mapOverviewToStats(overviewRes.overview);
       }
 
+      // Also ensure all subjects for target semester are loaded
+      if (targetId) {
+        try {
+          const subjectsRes = await api.get<{ subjects: ServerSubject[] }>(`/api/subjects?semesterId=${targetId}`);
+          if (subjectsRes.subjects && subjectsRes.subjects.length > 0) {
+            setServerSubjects((prev) => {
+              const map = new Map<string, ServerSubject>();
+              prev.forEach((s) => map.set(s.id, s));
+              subjectsRes.subjects.forEach((s) => map.set(s.id, s));
+              return Array.from(map.values());
+            });
+          }
+        } catch (e) {
+          // Ignore if subjects endpoint fails
+        }
+      }
+
       // 3. Fetch recent sessions
       const sessionsRes = await api.get<{ sessions: ServerSession[] }>('/api/sessions');
       setServerSessions(sessionsRes.sessions);
@@ -528,7 +551,21 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   }) => {
     if (user) {
       try {
-        await api.post('/api/timetable', entry);
+        let finalSubjectId = entry.subjectId;
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry.subjectId);
+        if (!isUuid) {
+          const matched = serverSubjects.find(
+            (s) =>
+              s.id === entry.subjectId ||
+              s.name.toLowerCase() === entry.subjectId.toLowerCase() ||
+              (s.code && s.code.toLowerCase() === entry.subjectId.toLowerCase())
+          );
+          if (matched) {
+            finalSubjectId = matched.id;
+          }
+        }
+
+        await api.post('/api/timetable', { ...entry, subjectId: finalSubjectId });
         await refreshData(entry.semesterId);
         return { success: true };
       } catch (err: any) {
@@ -563,7 +600,22 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   ) => {
     if (user) {
       try {
-        await api.put(`/api/timetable/${id}`, entry);
+        let payload = { ...entry };
+        if (entry.subjectId) {
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry.subjectId);
+          if (!isUuid) {
+            const matched = serverSubjects.find(
+              (s) =>
+                s.id === entry.subjectId ||
+                s.name.toLowerCase() === entry.subjectId.toLowerCase() ||
+                (s.code && s.code.toLowerCase() === entry.subjectId.toLowerCase())
+            );
+            if (matched) {
+              payload.subjectId = matched.id;
+            }
+          }
+        }
+        await api.put(`/api/timetable/${id}`, payload);
         await refreshData(entry.semesterId || activeSemesterId || undefined);
         return { success: true };
       } catch (err: any) {
@@ -597,6 +649,14 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
    */
   const deleteLog = async (id: string) => {
     setLocalLogs((prev) => prev.filter((log) => log.id !== id));
+    if (user) {
+      try {
+        await api.delete(`/api/sessions/${id}`);
+        await refreshData(activeSemesterId || undefined);
+      } catch (err) {
+        console.error('Failed to delete session:', err);
+      }
+    }
   };
 
   /**
@@ -847,34 +907,49 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   };
 
   // Convert server sessions into local log format so Today & History views render seamlessly
-  const effectiveLogs: AttendanceLog[] = user
-    ? serverSessions.map((s) => {
+  const effectiveLogs: AttendanceLog[] = useMemo(() => {
+    if (user) {
+      return serverSessions.map((s) => {
         const localSubject = localSubjects.find(
           (ls) => ls.id === s.subjectId || ls.name.toLowerCase() === s.subjectId.toLowerCase()
         );
+        const resolvedName = s.subjectName || localSubject?.name;
         return {
           id: s.id,
           date: s.sessionDate,
           scheduleId: `sched-${s.periodNumber}`,
           subjectId: localSubject ? localSubject.id : s.subjectId,
+          subjectName: resolvedName || undefined,
+          subjectCode: s.subjectCode || undefined,
+          periodNumber: s.periodNumber,
           status: s.outcome === 'attended' ? 'Present' : s.outcome === 'absent' ? 'Absent' : 'Cancelled',
           timestamp: new Date(s.sessionDate).getTime(),
         };
-      })
-    : localLogs;
+      });
+    }
+    return localLogs.map((log) => {
+      const localSubj = localSubjects.find((ls) => ls.id === log.subjectId);
+      return {
+        ...log,
+        subjectName: localSubj?.name || log.subjectName,
+      };
+    });
+  }, [user, serverSessions, localSubjects, localLogs]);
 
-  const effectiveSubjects: LocalSubject[] = user && serverSubjects.length > 0
-    ? serverSubjects.map((ss) => {
-        const stat = serverStats.find((st) => st.id === ss.id);
-        return {
-          id: ss.id,
-          name: ss.name,
-          type: ss.type as 'Theory' | 'Lab',
-          baseAttended: stat ? stat.attended : 0,
-          baseTotal: stat ? stat.total : 0,
-        };
-      })
-    : localSubjects;
+  const effectiveSubjects: LocalSubject[] = useMemo(() => {
+    return user && serverSubjects.length > 0
+      ? serverSubjects.map((ss) => {
+          const stat = serverStats.find((st) => st.id === ss.id);
+          return {
+            id: ss.id,
+            name: ss.name,
+            type: (ss.type === 'Lab' ? 'Lab' : 'Theory') as 'Theory' | 'Lab',
+            baseAttended: stat ? stat.attended : 0,
+            baseTotal: stat ? stat.total : 0,
+          };
+        })
+      : localSubjects;
+  }, [user, serverSubjects, serverStats, localSubjects]);
 
   return (
     <AttendanceContext.Provider

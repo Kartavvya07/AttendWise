@@ -23,7 +23,19 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    const errorMsg = data?.error || `Request failed with status ${response.status}`;
+    let errorMsg = data?.error || `Request failed with status ${response.status}`;
+    if (data?.details && typeof data.details === 'object' && Object.keys(data.details).length > 0) {
+      const detailedIssues = Object.entries(data.details)
+        .map(([field, errs]) => `${field}: ${Array.isArray(errs) ? errs.join(', ') : String(errs)}`)
+        .join('; ');
+      if (detailedIssues) {
+        if (errorMsg === 'Validation failed') {
+          errorMsg = `Validation failed: ${detailedIssues}`;
+        } else if (!errorMsg.includes(detailedIssues)) {
+          errorMsg = `${errorMsg} (${detailedIssues})`;
+        }
+      }
+    }
     throw new ApiError(errorMsg, response.status, data?.details);
   }
 

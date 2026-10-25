@@ -23,6 +23,9 @@ export type AttendanceLog = {
   subjectId: string;
   status: AttendanceStatus;
   timestamp: number;
+  subjectName?: string;
+  subjectCode?: string;
+  periodNumber?: number;
 };
 
 export const initialSubjects: Subject[] = [
