@@ -15,6 +15,13 @@
       "when": 1792929193919,
       "tag": "0001_empty_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1792934913527,
+      "tag": "0002_special_lady_deathstrike",
+      "breakpoints": true
     }
   ]
 }

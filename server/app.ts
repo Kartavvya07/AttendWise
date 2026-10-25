@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { authRouter } from './routes/auth.js';
 import { semestersRouter } from './routes/semesters.js';
 import { attendanceRouter } from './routes/attendance.js';
+import { timetableRouter } from './routes/timetable.js';
 
 export const app = express();
 
@@ -58,6 +59,7 @@ app.get('/api/health', (req: Request, res: Response) => {
 // Application API routes
 app.use('/api/auth', authRouter);
 app.use('/api/semesters', semestersRouter);
+app.use('/api/timetable', timetableRouter);
 app.use('/api', attendanceRouter);
 
 // 404 fallback for unmatched API routes

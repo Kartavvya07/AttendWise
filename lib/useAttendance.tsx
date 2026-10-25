@@ -75,13 +75,32 @@ export interface ServerSession {
   notes?: string;
 }
 
+export interface ServerTimetableEntry {
+  id: string;
+  semesterId: string;
+  subjectId: string;
+  subjectName?: string;
+  subjectCode?: string;
+  subjectType?: string;
+  day: number; // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  room?: string | null;
+  sessionType: 'Theory' | 'Lab' | 'Tutorial' | 'Seminar';
+  periodNumber: number;
+  notes?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 interface AttendanceContextType {
   logs: AttendanceLog[];
   subjects: LocalSubject[];
   serverSubjects: ServerSubject[];
   semesters: ServerSemester[];
   activeSemester: ServerSemester | null;
-  timetable: ClassSchedule[];
+  timetable: ServerTimetableEntry[];
   isLoading: boolean;
   hasLocalDataToMigrate: boolean;
   activeSemesterId: string | null;
@@ -90,6 +109,32 @@ interface AttendanceContextType {
   setSelectedSubjectId: (id: string | null) => void;
   selectSemester: (semesterId: string) => Promise<void>;
   archiveSemester: (semesterId: string) => Promise<void>;
+  createTimetableEntry: (entry: {
+    semesterId: string;
+    subjectId: string;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    room?: string | null;
+    sessionType?: 'Theory' | 'Lab' | 'Tutorial' | 'Seminar';
+    periodNumber?: number;
+    notes?: string | null;
+  }) => Promise<{ success: boolean; error?: string }>;
+  updateTimetableEntry: (
+    id: string,
+    entry: {
+      semesterId?: string;
+      subjectId?: string;
+      dayOfWeek?: number;
+      startTime?: string;
+      endTime?: string;
+      room?: string | null;
+      sessionType?: 'Theory' | 'Lab' | 'Tutorial' | 'Seminar';
+      periodNumber?: number;
+      notes?: string | null;
+    }
+  ) => Promise<{ success: boolean; error?: string }>;
+  deleteTimetableEntry: (id: string) => Promise<{ success: boolean; error?: string }>;
   logAttendance: (
     scheduleId: string,
     subjectId: string,
@@ -144,17 +189,31 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     return initialSubjects;
   });
 
-  const [timetable] = useState<ClassSchedule[]>(() => {
+  const [localTimetable, setLocalTimetable] = useState<ServerTimetableEntry[]>(() => {
     const saved = localStorage.getItem('attendance_timetable');
     if (saved) {
       try {
         return JSON.parse(saved);
       } catch (e) {
-        return initialTimetable;
+        return initialTimetable.map((t) => ({
+          ...t,
+          semesterId: 'local-sem',
+          dayOfWeek: t.day,
+          sessionType: 'Theory' as const,
+          periodNumber: parseInt(t.id.split('-')[1] || '1', 10),
+        }));
       }
     }
-    return initialTimetable;
+    return initialTimetable.map((t) => ({
+      ...t,
+      semesterId: 'local-sem',
+      dayOfWeek: t.day,
+      sessionType: 'Theory' as const,
+      periodNumber: parseInt(t.id.split('-')[1] || '1', 10),
+    }));
   });
+
+  const [serverTimetable, setServerTimetable] = useState<ServerTimetableEntry[]>([]);
 
   // Server-synced state
   const [serverSubjects, setServerSubjects] = useState<ServerSubject[]>([]);
@@ -179,8 +238,9 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     if (!user) {
       localStorage.setItem('attendance_logs', JSON.stringify(localLogs));
       localStorage.setItem('attendance_subjects', JSON.stringify(localSubjects));
+      localStorage.setItem('attendance_timetable', JSON.stringify(localTimetable));
     }
-  }, [localLogs, localSubjects, user]);
+  }, [localLogs, localSubjects, localTimetable, user]);
 
   /**
    * Refreshes server-backed data (semesters, subjects for selected semester, and computed stats)
@@ -190,6 +250,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       setServerSubjects([]);
       setServerStats([]);
       setServerSessions([]);
+      setServerTimetable([]);
       setSemesters([]);
       setActiveSemester(null);
       setActiveSemesterId(null);
@@ -233,6 +294,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       // If user has no subjects on the server yet, automatically seed initial subjects into their semester
       if (overviewRes.overview.length === 0 && overviewRes.activeSemester && allSemesters.length <= 1) {
         const semesterId = overviewRes.activeSemester.id;
+        const subjectIdMap = new Map<string, string>(); // localId -> serverId
+
         for (const initSubj of initialSubjects) {
           try {
             const created = await api.post<{ subject: ServerSubject }>('/api/subjects', {
@@ -243,6 +306,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
               requiredThreshold: 75.0,
               unitWeight: initSubj.type === 'Lab' ? 2 : 1,
             });
+
+            subjectIdMap.set(initSubj.id, created.subject.id);
 
             // Set initial baseline
             if (initSubj.baseTotal > 0) {
@@ -260,6 +325,28 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        // Seed initial timetable entries for seeded subjects
+        for (const initEntry of initialTimetable) {
+          const sId = subjectIdMap.get(initEntry.subjectId);
+          if (sId) {
+            try {
+              const periodMatch = initEntry.id.match(/-(\d+)$/);
+              const periodNumber = periodMatch ? parseInt(periodMatch[1], 10) : 1;
+              await api.post('/api/timetable', {
+                semesterId,
+                subjectId: sId,
+                dayOfWeek: initEntry.day,
+                startTime: initEntry.startTime,
+                endTime: initEntry.endTime,
+                sessionType: 'Theory',
+                periodNumber,
+              });
+            } catch (err) {
+              console.error(`Failed to auto-seed timetable slot ${initEntry.id}:`, err);
+            }
+          }
+        }
+
         // Re-fetch seeded overview
         const refetched = await api.get<{
           activeSemester: ServerSemester | null;
@@ -273,6 +360,18 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       // 3. Fetch recent sessions
       const sessionsRes = await api.get<{ sessions: ServerSession[] }>('/api/sessions');
       setServerSessions(sessionsRes.sessions);
+
+      // 4. Fetch timetable for target semester
+      if (targetId) {
+        const ttRes = await api.get<{ timetable: any[] }>(`/api/timetable?semesterId=${targetId}`);
+        const mappedTimetable: ServerTimetableEntry[] = (ttRes.timetable || []).map((t) => ({
+          ...t,
+          day: t.dayOfWeek,
+        }));
+        setServerTimetable(mappedTimetable);
+      } else {
+        setServerTimetable([]);
+      }
     } catch (err) {
       console.error('Error refreshing server attendance data:', err);
     } finally {
@@ -387,14 +486,20 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
           sessionStatus = 'cancelled';
         }
 
-        // Determine period slot from scheduleId (e.g., 'mon-2' -> 2)
+        // Determine period slot from timetable entry or scheduleId
+        const matchingEntry =
+          serverTimetable.find((t) => t.id === scheduleId) ||
+          localTimetable.find((t) => t.id === scheduleId);
         const periodMatch = scheduleId.match(/-(\d+)$/);
-        const periodNumber = periodMatch ? parseInt(periodMatch[1], 10) : 1;
+        const periodNumber =
+          matchingEntry?.periodNumber || (periodMatch ? parseInt(periodMatch[1], 10) : 1);
 
         await api.post('/api/sessions', {
           subjectId: targetSubjectId,
           sessionDate: dateStr,
           periodNumber,
+          startTime: matchingEntry?.startTime,
+          endTime: matchingEntry?.endTime,
           status: sessionStatus,
           outcome,
         });
@@ -404,6 +509,86 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         console.error('Failed to persist session to server:', err);
       }
+    }
+  };
+
+  /**
+   * Timetable CRUD operations
+   */
+  const createTimetableEntry = async (entry: {
+    semesterId: string;
+    subjectId: string;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    room?: string | null;
+    sessionType?: 'Theory' | 'Lab' | 'Tutorial' | 'Seminar';
+    periodNumber?: number;
+    notes?: string | null;
+  }) => {
+    if (user) {
+      try {
+        await api.post('/api/timetable', entry);
+        await refreshData(entry.semesterId);
+        return { success: true };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'Failed to create timetable entry' };
+      }
+    } else {
+      const newEntry: ServerTimetableEntry = {
+        id: crypto.randomUUID(),
+        ...entry,
+        day: entry.dayOfWeek,
+        sessionType: entry.sessionType || 'Theory',
+        periodNumber: entry.periodNumber || 1,
+      };
+      setLocalTimetable((prev) => [...prev, newEntry]);
+      return { success: true };
+    }
+  };
+
+  const updateTimetableEntry = async (
+    id: string,
+    entry: {
+      semesterId?: string;
+      subjectId?: string;
+      dayOfWeek?: number;
+      startTime?: string;
+      endTime?: string;
+      room?: string | null;
+      sessionType?: 'Theory' | 'Lab' | 'Tutorial' | 'Seminar';
+      periodNumber?: number;
+      notes?: string | null;
+    }
+  ) => {
+    if (user) {
+      try {
+        await api.put(`/api/timetable/${id}`, entry);
+        await refreshData(entry.semesterId || activeSemesterId || undefined);
+        return { success: true };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'Failed to update timetable entry' };
+      }
+    } else {
+      setLocalTimetable((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, ...entry, day: entry.dayOfWeek ?? t.day } : t))
+      );
+      return { success: true };
+    }
+  };
+
+  const deleteTimetableEntry = async (id: string) => {
+    if (user) {
+      try {
+        await api.delete(`/api/timetable/${id}`);
+        await refreshData(activeSemesterId || undefined);
+        return { success: true };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'Failed to delete timetable entry' };
+      }
+    } else {
+      setLocalTimetable((prev) => prev.filter((t) => t.id !== id));
+      return { success: true };
     }
   };
 
@@ -699,7 +884,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         serverSubjects,
         semesters,
         activeSemester,
-        timetable,
+        timetable: user ? serverTimetable : localTimetable,
         isLoading,
         hasLocalDataToMigrate,
         activeSemesterId,
@@ -708,6 +893,9 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         setSelectedSubjectId,
         selectSemester,
         archiveSemester,
+        createTimetableEntry,
+        updateTimetableEntry,
+        deleteTimetableEntry,
         logAttendance,
         deleteLog,
         getSubjectStats,

@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dashboard } from '@/components/Dashboard';
 import { Today } from '@/components/Today';
+import { Timetable } from '@/components/Timetable';
 import { History } from '@/components/History';
 import { Settings } from '@/components/Settings';
 import { Chatbot } from '@/components/Chatbot';
@@ -14,6 +15,7 @@ import { AuthModal } from '@/components/AuthModal';
 import {
   LayoutDashboard,
   Calendar,
+  CalendarDays,
   History as HistoryIcon,
   Settings as SettingsIcon,
   Bot,
@@ -103,7 +105,7 @@ function MainContent() {
 
         <main>
           <Tabs defaultValue="today" className="w-full">
-            <TabsList className="grid w-full grid-cols-5 mb-8">
+            <TabsList className="grid w-full grid-cols-6 mb-8">
               <TabsTrigger value="dashboard" className="flex items-center gap-2">
                 <LayoutDashboard className="w-4 h-4" />
                 <span className="hidden sm:inline">Dashboard</span>
@@ -111,6 +113,10 @@ function MainContent() {
               <TabsTrigger value="today" className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
                 <span className="hidden sm:inline">Today</span>
+              </TabsTrigger>
+              <TabsTrigger value="timetable" className="flex items-center gap-2">
+                <CalendarDays className="w-4 h-4" />
+                <span className="hidden sm:inline">Timetable</span>
               </TabsTrigger>
               <TabsTrigger value="history" className="flex items-center gap-2">
                 <HistoryIcon className="w-4 h-4" />
@@ -132,6 +138,10 @@ function MainContent() {
 
             <TabsContent value="today" className="mt-0">
               <Today />
+            </TabsContent>
+
+            <TabsContent value="timetable" className="mt-0">
+              <Timetable />
             </TabsContent>
 
             <TabsContent value="history" className="mt-0">

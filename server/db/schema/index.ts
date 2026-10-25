@@ -177,6 +177,36 @@ export const sessionAuditLogs = pgTable(
   ]
 );
 
+export const timetableEntries = pgTable(
+  'timetable_entries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    semesterId: uuid('semester_id')
+      .notNull()
+      .references(() => semesters.id, { onDelete: 'cascade' }),
+    subjectId: uuid('subject_id')
+      .notNull()
+      .references(() => subjects.id, { onDelete: 'cascade' }),
+    dayOfWeek: integer('day_of_week').notNull(), // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+    startTime: varchar('start_time', { length: 5 }).notNull(), // "HH:mm" e.g. "08:55"
+    endTime: varchar('end_time', { length: 5 }).notNull(), // "HH:mm" e.g. "09:50"
+    room: varchar('room', { length: 50 }),
+    sessionType: varchar('session_type', { length: 20 }).default('Theory').notNull(),
+    periodNumber: integer('period_number').default(1).notNull(),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_timetable_user_semester').on(table.userId, table.semesterId),
+    index('idx_timetable_semester_day').on(table.semesterId, table.dayOfWeek),
+    index('idx_timetable_subject_id').on(table.subjectId),
+  ]
+);
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   sessions: many(sessions),
@@ -185,6 +215,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   classSessions: many(classSessions),
   attendanceBaselines: many(attendanceBaselines),
   sessionAuditLogs: many(sessionAuditLogs),
+  timetableEntries: many(timetableEntries),
 }));
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -200,6 +231,7 @@ export const semestersRelations = relations(semesters, ({ one, many }) => ({
     references: [users.id],
   }),
   subjects: many(subjects),
+  timetableEntries: many(timetableEntries),
 }));
 
 export const subjectsRelations = relations(subjects, ({ one, many }) => ({
@@ -214,6 +246,22 @@ export const subjectsRelations = relations(subjects, ({ one, many }) => ({
   classSessions: many(classSessions),
   baselines: many(attendanceBaselines),
   auditLogs: many(sessionAuditLogs),
+  timetableEntries: many(timetableEntries),
+}));
+
+export const timetableEntriesRelations = relations(timetableEntries, ({ one }) => ({
+  user: one(users, {
+    fields: [timetableEntries.userId],
+    references: [users.id],
+  }),
+  semester: one(semesters, {
+    fields: [timetableEntries.semesterId],
+    references: [semesters.id],
+  }),
+  subject: one(subjects, {
+    fields: [timetableEntries.subjectId],
+    references: [subjects.id],
+  }),
 }));
 
 export const attendanceBaselinesRelations = relations(attendanceBaselines, ({ one }) => ({
@@ -268,3 +316,5 @@ export type ClassSession = typeof classSessions.$inferSelect;
 export type NewClassSession = typeof classSessions.$inferInsert;
 export type SessionAuditLog = typeof sessionAuditLogs.$inferSelect;
 export type NewSessionAuditLog = typeof sessionAuditLogs.$inferInsert;
+export type TimetableEntry = typeof timetableEntries.$inferSelect;
+export type NewTimetableEntry = typeof timetableEntries.$inferInsert;
