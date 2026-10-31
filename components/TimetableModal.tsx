@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import type React from 'react';
 import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
+import { useAuth } from '@/src/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -35,6 +36,7 @@ export function TimetableModal({
   initialEntry,
   defaultDayOfWeek = 1,
 }: TimetableModalProps) {
+  const { user } = useAuth();
   const {
     activeSemesterId,
     activeSemesterName,
@@ -61,15 +63,29 @@ export function TimetableModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const prevOpenRef = useRef(false);
 
-  // Available subjects for current semester
+  // Available subjects for current semester:
+  // When authenticated, only subjects from active semester with valid database UUIDs are allowed.
+  // Never fall back to mock local subjects (with slug IDs) for authenticated users.
   const availableSubjects = useMemo(() => {
-    return serverSubjects.length > 0 ? serverSubjects : subjects;
-  }, [serverSubjects, subjects]);
+    if (user) {
+      return serverSubjects.filter(
+        (s) => !s.isArchived && (!activeSemesterId || s.semesterId === activeSemesterId)
+      );
+    }
+    return subjects;
+  }, [user, serverSubjects, activeSemesterId, subjects]);
 
   useEffect(() => {
     if (isOpen && !prevOpenRef.current) {
       if (initialEntry) {
-        setSubjectId(initialEntry.subjectId);
+        // Resolve subject UUID if initialEntry holds a legacy identifier or name
+        const matched = availableSubjects.find(
+          (s) =>
+            s.id === initialEntry.subjectId ||
+            s.name.toLowerCase() === initialEntry.subjectId.toLowerCase() ||
+            ((s as any).code && (s as any).code.toLowerCase() === initialEntry.subjectId.toLowerCase())
+        );
+        setSubjectId(matched ? matched.id : initialEntry.subjectId);
         setDayOfWeek(initialEntry.dayOfWeek ?? initialEntry.day ?? 1);
         setStartTime(initialEntry.startTime);
         setEndTime(initialEntry.endTime);
@@ -89,7 +105,12 @@ export function TimetableModal({
       }
       setErrorMessage(null);
       setConfirmDelete(false);
-    } else if (isOpen && !subjectId && availableSubjects.length > 0 && !initialEntry) {
+    } else if (
+      isOpen &&
+      !initialEntry &&
+      availableSubjects.length > 0 &&
+      (!subjectId || !availableSubjects.some((s) => s.id === subjectId))
+    ) {
       setSubjectId(availableSubjects[0].id);
     }
     prevOpenRef.current = isOpen;
@@ -97,18 +118,27 @@ export function TimetableModal({
 
   function parseTimeToMinutes(timeStr: string): number | null {
     if (!timeStr) return null;
-    const match24 = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+    const trimmed = timeStr.trim();
+    const match24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
     if (match24) {
-      return parseInt(match24[1], 10) * 60 + parseInt(match24[2], 10);
+      const h = parseInt(match24[1], 10);
+      const m = parseInt(match24[2], 10);
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+        return h * 60 + m;
+      }
+      return null;
     }
-    const match12 = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*([aApP][mM])$/i);
+    const match12 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([aApP][mM])$/i);
     if (match12) {
       let h = parseInt(match12[1], 10);
       const m = parseInt(match12[2], 10);
       const meridian = match12[3].toUpperCase();
-      if (meridian === 'AM' && h === 12) h = 0;
-      if (meridian === 'PM' && h !== 12) h += 12;
-      return h * 60 + m;
+      if (h >= 1 && h <= 12 && m >= 0 && m <= 59) {
+        if (meridian === 'AM' && h === 12) h = 0;
+        if (meridian === 'PM' && h !== 12) h += 12;
+        return h * 60 + m;
+      }
+      return null;
     }
     return null;
   }
@@ -132,7 +162,11 @@ export function TimetableModal({
     setErrorMessage(null);
 
     if (!subjectId) {
-      setErrorMessage('Please select a subject.');
+      if (availableSubjects.length === 0) {
+        setErrorMessage('No subjects found in this semester. Please create a subject first before adding timetable slots.');
+      } else {
+        setErrorMessage('Please select a subject.');
+      }
       return;
     }
 
@@ -150,6 +184,12 @@ export function TimetableModal({
 
     if (endMinutes <= startMinutes) {
       setErrorMessage('End time must be later than start time.');
+      return;
+    }
+
+    const pNum = Number(periodNumber);
+    if (isNaN(pNum) || pNum < 1 || pNum > 20) {
+      setErrorMessage('Period slot must be between 1 and 20.');
       return;
     }
 
@@ -249,6 +289,15 @@ export function TimetableModal({
           </div>
         )}
 
+        {availableSubjects.length === 0 && (
+          <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-xs">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="flex-1 font-medium">
+              No subjects found in this semester. Please create a subject first before adding timetable slots.
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           {/* Day of Week Selector */}
           <div className="space-y-1.5">
@@ -281,7 +330,8 @@ export function TimetableModal({
               id="tt-subject"
               value={subjectId}
               onChange={(e) => setSubjectId(e.target.value)}
-              className="w-full h-10 px-3 py-2 text-sm rounded-md border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-ring"
+              disabled={availableSubjects.length === 0}
+              className="w-full h-10 px-3 py-2 text-sm rounded-md border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
               required
             >
               {availableSubjects.length === 0 ? (
@@ -438,7 +488,12 @@ export function TimetableModal({
               <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={isSubmitting}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={isSubmitting} className="min-w-[80px]">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isSubmitting || availableSubjects.length === 0}
+                className="min-w-[80px]"
+              >
                 {isSubmitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Add Class'}
               </Button>
             </div>

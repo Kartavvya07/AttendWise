@@ -558,10 +558,17 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
             (s) =>
               s.id === entry.subjectId ||
               s.name.toLowerCase() === entry.subjectId.toLowerCase() ||
-              (s.code && s.code.toLowerCase() === entry.subjectId.toLowerCase())
+              (s.code && s.code.toLowerCase() === entry.subjectId.toLowerCase()) ||
+              entry.subjectId.toLowerCase().includes(s.name.toLowerCase()) ||
+              s.name.toLowerCase().includes(entry.subjectId.toLowerCase())
           );
           if (matched) {
             finalSubjectId = matched.id;
+          } else {
+            return {
+              success: false,
+              error: 'Selected subject is invalid or does not exist in this semester.',
+            };
           }
         }
 
@@ -608,10 +615,17 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
               (s) =>
                 s.id === entry.subjectId ||
                 s.name.toLowerCase() === entry.subjectId.toLowerCase() ||
-                (s.code && s.code.toLowerCase() === entry.subjectId.toLowerCase())
+                (s.code && s.code.toLowerCase() === entry.subjectId.toLowerCase()) ||
+                entry.subjectId.toLowerCase().includes(s.name.toLowerCase()) ||
+                s.name.toLowerCase().includes(entry.subjectId.toLowerCase())
             );
             if (matched) {
               payload.subjectId = matched.id;
+            } else {
+              return {
+                success: false,
+                error: 'Selected subject is invalid or does not exist in this semester.',
+              };
             }
           }
         }

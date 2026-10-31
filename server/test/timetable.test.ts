@@ -615,4 +615,222 @@ describe('Timetable API: CRUD, Overlaps, Multi-period & Tenant Isolation', () =>
     expect(invalidOrderRes.status).toBe(400);
     expect(invalidOrderRes.body.error).toContain('End time must be after start time');
   });
+
+  it('16. Edge Case: Rejects start time equal to end time with actionable message', async () => {
+    const res = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 2,
+        startTime: '10:00 AM',
+        endTime: '10:00 AM',
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('End time must be after start time');
+    expect(res.body.error).not.toBe('Validation failed');
+  });
+
+  it('17. Edge Case: Rejects out-of-range hours and minutes in 12h and 24h formats', async () => {
+    // 25:00 in 24h
+    const res24 = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 2,
+        startTime: '25:00',
+        endTime: '26:00',
+      });
+    expect(res24.status).toBe(400);
+    expect(res24.body.error).toContain('startTime');
+    expect(res24.body.error).toContain('valid time');
+
+    // 13:00 PM in 12h (13 is invalid for 12h)
+    const res12 = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 2,
+        startTime: '13:00 PM',
+        endTime: '02:00 PM',
+      });
+    expect(res12.status).toBe(400);
+    expect(res12.body.error).toContain('startTime');
+    expect(res12.body.error).toContain('valid time');
+
+    // 09:65 minute overflow
+    const resMin = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 2,
+        startTime: '09:65',
+        endTime: '10:00',
+      });
+    expect(resMin.status).toBe(400);
+    expect(resMin.body.error).toContain('startTime');
+  });
+
+  it('18. Edge Case: Rejects missing required fields with clear field-specific errors, never generic "Validation failed"', async () => {
+    const resEmpty = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({});
+
+    expect(resEmpty.status).toBe(400);
+    expect(resEmpty.body.error).not.toBe('Validation failed');
+    expect(resEmpty.body.error).toContain('Semester ID');
+    expect(resEmpty.body.error).toContain('Subject ID');
+    expect(resEmpty.body.details).toBeDefined();
+    expect(resEmpty.body.details.semesterId).toBeDefined();
+    expect(resEmpty.body.details.subjectId).toBeDefined();
+  });
+
+  it('19. Edge Case: Rejects out-of-range period slots (< 1 or > 20)', async () => {
+    const resUnder = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 2,
+        startTime: '09:00',
+        endTime: '09:55',
+        periodNumber: 0,
+      });
+    expect(resUnder.status).toBe(400);
+    expect(resUnder.body.error).toContain('Period slot must be at least 1');
+
+    const resOver = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 2,
+        startTime: '09:00',
+        endTime: '09:55',
+        periodNumber: 25,
+      });
+    expect(resOver.status).toBe(400);
+    expect(resOver.body.error).toContain('Period slot cannot exceed 20');
+  });
+
+  it('20. Edge Case: Rejects subject that belongs to a different semester', async () => {
+    // Subject Math is in Semester 1 (semA1Id), but request sends Semester 2 (semA2Id)
+    const resMismatch = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectMathA1Id,
+        dayOfWeek: 3,
+        startTime: '09:00 AM',
+        endTime: '09:55 AM',
+      });
+
+    expect(resMismatch.status).toBe(400);
+    expect(resMismatch.body.error).toContain('Selected subject does not exist or does not belong to the selected semester');
+  });
+
+  it('21. Edge Case: Rejects schedule overlap and returns 409 with conflicting class details', async () => {
+    // First slot: Wednesday 10:00 - 11:30
+    const slot1 = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 3,
+        startTime: '10:00 AM',
+        endTime: '11:30 AM',
+        sessionType: 'Lab',
+      });
+    expect(slot1.status).toBe(201);
+    const slot1Id = slot1.body.entry.id;
+
+    // Overlapping slot: Wednesday 11:00 - 12:00 (overlaps by 30 mins)
+    const slotOverlap = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA2Id,
+        subjectId: subjectChemistryA2Id,
+        dayOfWeek: 3,
+        startTime: '11:00 AM',
+        endTime: '12:00 PM',
+      });
+    expect(slotOverlap.status).toBe(409);
+    expect(slotOverlap.body.error).toContain('Schedule conflict: overlaps with Organic Chemistry (10:00 - 11:30)');
+
+    // Clean up
+    await request(app).delete(`/api/timetable/${slot1Id}`).set('Cookie', cookieA);
+  });
+
+  it('22. Regression: Automatically submits valid subject UUID when creating timetable slot and joins human-readable subject name', async () => {
+    // Student A creates a timetable slot using Applied Physics (subjectPhysicsA1Id)
+    const createRes = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA1Id,
+        subjectId: subjectPhysicsA1Id,
+        dayOfWeek: 4,
+        startTime: '14:00',
+        endTime: '14:55',
+        room: 'Lab-102',
+        sessionType: 'Theory',
+        periodNumber: 5,
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.entry).toBeDefined();
+    expect(createRes.body.entry.subjectId).toBe(subjectPhysicsA1Id);
+    expect(createRes.body.entry.subjectName).toBe('Applied Physics');
+    expect(createRes.body.entry.subjectCode).toBe('PHY101');
+
+    // Retrieve timetable and verify joined subject data
+    const listRes = await request(app)
+      .get(`/api/timetable?semesterId=${semA1Id}`)
+      .set('Cookie', cookieA);
+
+    expect(listRes.status).toBe(200);
+    const foundEntry = listRes.body.timetable.find((t: any) => t.id === createRes.body.entry.id);
+    expect(foundEntry).toBeDefined();
+    expect(foundEntry.subjectId).toBe(subjectPhysicsA1Id);
+    expect(foundEntry.subjectName).toBe('Applied Physics');
+    expect(foundEntry.subjectCode).toBe('PHY101');
+
+    // Clean up
+    await request(app).delete(`/api/timetable/${createRes.body.entry.id}`).set('Cookie', cookieA);
+  });
+
+  it('23. Regression: Rejects invalid or mock non-UUID subject identifier with 400 and clear error message', async () => {
+    const invalidPayloads = ['phy-theory', 'PHY', '12345', ''];
+
+    for (const invalidSubjectId of invalidPayloads) {
+      const res = await request(app)
+        .post('/api/timetable')
+        .set('Cookie', cookieA)
+        .send({
+          semesterId: semA1Id,
+          subjectId: invalidSubjectId,
+          dayOfWeek: 5,
+          startTime: '10:00',
+          endTime: '10:55',
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('Valid subject UUID is required');
+      expect(res.body.details?.subjectId).toBeDefined();
+    }
+  });
 });

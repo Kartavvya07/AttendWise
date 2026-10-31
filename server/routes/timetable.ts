@@ -71,16 +71,25 @@ const optionalTimeField = z.string().optional().transform((val, ctx) => {
 
 const createTimetableSchema = z
   .object({
-    semesterId: z.string().uuid({ message: 'Valid semester UUID is required' }),
-    subjectId: z.string().uuid({ message: 'Valid subject UUID is required' }),
-    dayOfWeek: z.coerce.number().int().min(0, { message: 'Day of week must be between 0 (Sun) and 6 (Sat)' }).max(6),
+    semesterId: z.string({ message: 'Semester ID is required' }).uuid({ message: 'Valid semester UUID is required' }),
+    subjectId: z.string({ message: 'Subject ID is required' }).uuid({ message: 'Valid subject UUID is required' }),
+    dayOfWeek: z.coerce
+      .number({ message: 'Day of week is required' })
+      .int({ message: 'Day of week must be an integer' })
+      .min(0, { message: 'Day of week must be between 0 (Sun) and 6 (Sat)' })
+      .max(6, { message: 'Day of week must be between 0 (Sun) and 6 (Sat)' }),
     startTime: timeField,
     endTime: timeField,
     room: z.string().trim().max(50, { message: 'Room name cannot exceed 50 characters' }).optional().nullable(),
     sessionType: z.enum(['Theory', 'Lab', 'Tutorial', 'Seminar'], {
       message: 'Session type must be Theory, Lab, Tutorial, or Seminar',
     }).default('Theory'),
-    periodNumber: z.coerce.number().int().min(1, { message: 'Period slot must be at least 1' }).max(20, { message: 'Period slot cannot exceed 20' }).default(1),
+    periodNumber: z.coerce
+      .number({ message: 'Period slot must be a number' })
+      .int({ message: 'Period slot must be an integer' })
+      .min(1, { message: 'Period slot must be at least 1' })
+      .max(20, { message: 'Period slot cannot exceed 20' })
+      .default(1),
     notes: z.string().trim().max(500, { message: 'Notes cannot exceed 500 characters' }).optional().nullable(),
   })
   .refine((data) => data.endTime > data.startTime, {
@@ -92,13 +101,25 @@ const updateTimetableSchema = z
   .object({
     semesterId: z.string().uuid({ message: 'Valid semester UUID is required' }).optional(),
     subjectId: z.string().uuid({ message: 'Valid subject UUID is required' }).optional(),
-    dayOfWeek: z.coerce.number().int().min(0).max(6).optional(),
+    dayOfWeek: z.coerce
+      .number()
+      .int({ message: 'Day of week must be an integer' })
+      .min(0, { message: 'Day of week must be between 0 (Sun) and 6 (Sat)' })
+      .max(6, { message: 'Day of week must be between 0 (Sun) and 6 (Sat)' })
+      .optional(),
     startTime: optionalTimeField,
     endTime: optionalTimeField,
-    room: z.string().trim().max(50).optional().nullable(),
-    sessionType: z.enum(['Theory', 'Lab', 'Tutorial', 'Seminar']).optional(),
-    periodNumber: z.coerce.number().int().min(1).max(20).optional(),
-    notes: z.string().trim().max(500).optional().nullable(),
+    room: z.string().trim().max(50, { message: 'Room name cannot exceed 50 characters' }).optional().nullable(),
+    sessionType: z.enum(['Theory', 'Lab', 'Tutorial', 'Seminar'], {
+      message: 'Session type must be Theory, Lab, Tutorial, or Seminar',
+    }).optional(),
+    periodNumber: z.coerce
+      .number()
+      .int({ message: 'Period slot must be an integer' })
+      .min(1, { message: 'Period slot must be at least 1' })
+      .max(20, { message: 'Period slot cannot exceed 20' })
+      .optional(),
+    notes: z.string().trim().max(500, { message: 'Notes cannot exceed 500 characters' }).optional().nullable(),
   })
   .refine(
     (data) => {
@@ -210,7 +231,10 @@ function formatValidationErrors(error: z.ZodError): string {
   if (flattened.formErrors && flattened.formErrors.length > 0) {
     messages.push(...flattened.formErrors);
   }
-  return messages.length > 0 ? messages.join('; ') : 'Validation failed';
+  if (messages.length === 0 && error.issues && error.issues.length > 0) {
+    messages.push(...error.issues.map((i) => (i.path && i.path.length ? `${i.path.join('.')}: ${i.message}` : i.message)));
+  }
+  return messages.length > 0 ? messages.join('; ') : 'Invalid timetable entry data';
 }
 
 /**
