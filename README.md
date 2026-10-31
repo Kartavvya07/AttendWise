@@ -11,6 +11,8 @@ AttendWise is a student-centric attendance planning and certificates management 
 - **Persistence:** PostgreSQL 18 with Drizzle ORM and versioned Drizzle Kit migrations.
 - **Authentication:** First-party server-managed sessions with Argon2id password hashing, SHA-256 session token hashing in DB, and secure HTTP-only cookies (`SameSite=Lax`, `Path=/`).
 
+> Detailed verified specifications, entry points, database models, and test results are documented in the [Development Baseline](docs/development-baseline.md).
+
 ---
 
 ## 2. Quickstart & Local Setup
@@ -91,5 +93,4 @@ Open your browser at `http://localhost:3000`.
 - **Zero Client-Side Secrets:** Gemini API keys and server configuration are completely removed from the frontend bundle.
 - **Deterministic Calculation Engine:** Pure attendance engine (`core/attendance/calculator.ts`) strictly guarantees mathematical precision and handles edge cases without rounding drift.
 - **Baseline Horizon Reconciliation:** Baselines with effective dates partition sessions to guarantee historical classes are never double-counted.
-- **Session Tokens:** Never stored in plaintext in the database. Only SHA-256 digests are stored, while high-entropy raw tokens are held strictly in HTTP-only cookies.
 - **Session Tokens:** Never stored in plaintext in the database. Only SHA-256 digests are stored, while high-entropy raw tokens are held strictly in HTTP-only cookies.
