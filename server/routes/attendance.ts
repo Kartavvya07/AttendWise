@@ -100,7 +100,12 @@ const logSessionSchema = z.object({
 const correctSessionSchema = z.object({
   outcome: z.enum(['attended', 'absent', 'cancelled', 'unknown']),
   status: z.enum(['scheduled', 'conducted', 'cancelled']).optional(),
-  reason: z.string().trim().min(3, 'Correction reason is required for audit trail').max(500),
+  reason: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : 'Attendance status updated by student')),
 });
 
 /* -------------------------------------------------------------------------- */

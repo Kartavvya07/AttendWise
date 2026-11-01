@@ -7,6 +7,9 @@ import { authRouter } from './routes/auth.js';
 import { semestersRouter } from './routes/semesters.js';
 import { attendanceRouter } from './routes/attendance.js';
 import { timetableRouter } from './routes/timetable.js';
+import { calendarRouter } from './routes/calendar.js';
+import { plannerRouter } from './routes/planner.js';
+import { vaultRouter } from './routes/vault.js';
 
 export const app = express();
 
@@ -36,7 +39,7 @@ app.use(
 );
 
 // Body and cookie parsing
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 
 // CSRF / Origin validation for state-changing mutations
@@ -60,6 +63,9 @@ app.get('/api/health', (req: Request, res: Response) => {
 app.use('/api/auth', authRouter);
 app.use('/api/semesters', semestersRouter);
 app.use('/api/timetable', timetableRouter);
+app.use('/api/calendar', calendarRouter);
+app.use('/api/planner', plannerRouter);
+app.use('/api/vault', vaultRouter);
 app.use('/api', attendanceRouter);
 
 // 404 fallback for unmatched API routes

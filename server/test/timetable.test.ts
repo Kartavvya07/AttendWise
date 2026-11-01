@@ -833,4 +833,75 @@ describe('Timetable API: CRUD, Overlaps, Multi-period & Tenant Isolation', () =>
       expect(res.body.details?.subjectId).toBeDefined();
     }
   });
+
+  it('24. Rejects creating timetable slot for an archived subject', async () => {
+    // Create and archive a subject
+    const archSub = await request(app)
+      .post('/api/subjects')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA1Id,
+        name: 'Obsolete Course',
+        code: 'OBS101',
+      });
+    const archSubId = archSub.body.subject.id;
+
+    await request(app).delete(`/api/subjects/${archSubId}`).set('Cookie', cookieA);
+
+    // Attempt to schedule for archived subject
+    const res = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA1Id,
+        subjectId: archSubId,
+        dayOfWeek: 2,
+        startTime: '16:00',
+        endTime: '16:50',
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('archived subject');
+  });
+
+  it('25. Rejects updating timetable entry to point to an archived subject', async () => {
+    // Create an active entry
+    const entryRes = await request(app)
+      .post('/api/timetable')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA1Id,
+        subjectId: subjectMathA1Id,
+        dayOfWeek: 4,
+        startTime: '16:00',
+        endTime: '16:50',
+      });
+    expect(entryRes.status).toBe(201);
+    const entryId = entryRes.body.entry.id;
+
+    // Create and archive a separate subject
+    const sub = await request(app)
+      .post('/api/subjects')
+      .set('Cookie', cookieA)
+      .send({
+        semesterId: semA1Id,
+        name: 'Another Obsolete Course',
+        code: 'OBS102',
+      });
+    await request(app).delete(`/api/subjects/${sub.body.subject.id}`).set('Cookie', cookieA);
+
+    // Attempt to update entry to point to the archived subject
+    const updateRes = await request(app)
+      .put(`/api/timetable/${entryId}`)
+      .set('Cookie', cookieA)
+      .send({
+        subjectId: sub.body.subject.id,
+      });
+
+    expect(updateRes.status).toBe(400);
+    expect(updateRes.body.error).toContain('archived subject');
+
+    // Clean up
+    await request(app).delete(`/api/timetable/${entryId}`).set('Cookie', cookieA);
+  });
 });

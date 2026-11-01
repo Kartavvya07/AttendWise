@@ -286,6 +286,12 @@ timetableRouter.post('/', async (req: Request, res: Response) => {
       });
     }
 
+    if (subject.isArchived) {
+      return res.status(400).json({
+        error: 'Cannot schedule timetable classes for an archived subject',
+      });
+    }
+
     // 3. Overlap validation
     // An existing slot [S_e, E_e) overlaps [S_n, E_n) if S_e < E_n AND E_e > S_n
     const existingEntries = await db
@@ -404,6 +410,12 @@ timetableRouter.put('/:id', async (req: Request, res: Response) => {
       if (!subject) {
         return res.status(400).json({
           error: 'Subject does not belong to the selected semester',
+        });
+      }
+
+      if (subject.isArchived) {
+        return res.status(400).json({
+          error: 'Cannot assign an archived subject to a timetable slot',
         });
       }
     }

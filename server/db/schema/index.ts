@@ -318,3 +318,145 @@ export type SessionAuditLog = typeof sessionAuditLogs.$inferSelect;
 export type NewSessionAuditLog = typeof sessionAuditLogs.$inferInsert;
 export type TimetableEntry = typeof timetableEntries.$inferSelect;
 export type NewTimetableEntry = typeof timetableEntries.$inferInsert;
+
+export const calendarEvents = pgTable(
+  'calendar_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    semesterId: uuid('semester_id')
+      .notNull()
+      .references(() => semesters.id, { onDelete: 'cascade' }),
+    eventDate: date('event_date').notNull(),
+    endDate: date('end_date'),
+    name: varchar('name', { length: 100 }).notNull(),
+    eventType: varchar('event_type', { length: 30 }).default('holiday').notNull(), // 'holiday', 'no_class_day', 'class_cancellation', 'academic_event'
+    timetableEntryId: uuid('timetable_entry_id').references(() => timetableEntries.id, { onDelete: 'cascade' }),
+    subjectId: uuid('subject_id').references(() => subjects.id, { onDelete: 'cascade' }),
+    periodNumber: integer('period_number'),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_calendar_user_semester').on(table.userId, table.semesterId),
+    index('idx_calendar_semester_date').on(table.semesterId, table.eventDate),
+  ]
+);
+
+export const certificates = pgTable(
+  'certificates',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    eventName: varchar('event_name', { length: 200 }).notNull(),
+    organizer: varchar('organizer', { length: 200 }),
+    recipientName: varchar('recipient_name', { length: 100 }),
+    issueDate: date('issue_date'),
+    startDate: date('start_date'),
+    endDate: date('end_date'),
+    startTime: varchar('start_time', { length: 10 }),
+    endTime: varchar('end_time', { length: 10 }),
+    credentialId: varchar('credential_id', { length: 100 }),
+    documentPath: varchar('document_path', { length: 500 }),
+    documentOriginalName: varchar('document_original_name', { length: 255 }),
+    documentMimeType: varchar('document_mime_type', { length: 100 }),
+    documentSizeBytes: integer('document_size_bytes'),
+    coverageType: varchar('coverage_type', { length: 30 }).default('unspecified').notNull(), // 'time_slot', 'full_day', 'unspecified'
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_certificates_user_id').on(table.userId),
+  ]
+);
+
+export const attendanceClaims = pgTable(
+  'attendance_claims',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    certificateId: uuid('certificate_id')
+      .notNull()
+      .references(() => certificates.id, { onDelete: 'restrict' }),
+    semesterId: uuid('semester_id')
+      .notNull()
+      .references(() => semesters.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 40 }).default('pending').notNull(), // 'pending', 'student_reported_approved', 'institution_verified_approved', 'rejected'
+    claimNotes: text('claim_notes'),
+    reviewedBy: varchar('reviewed_by', { length: 100 }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    rejectionReason: text('rejection_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_claims_user_semester').on(table.userId, table.semesterId),
+    index('idx_claims_certificate_id').on(table.certificateId),
+    index('idx_claims_status').on(table.status),
+  ]
+);
+
+export const attendanceClaimItems = pgTable(
+  'attendance_claim_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => attendanceClaims.id, { onDelete: 'cascade' }),
+    subjectId: uuid('subject_id')
+      .notNull()
+      .references(() => subjects.id, { onDelete: 'restrict' }),
+    sessionDate: date('session_date').notNull(),
+    periodNumber: integer('period_number').default(1).notNull(),
+    timetableEntryId: uuid('timetable_entry_id').references(() => timetableEntries.id, { onDelete: 'set null' }),
+    units: integer('units').default(1).notNull(),
+    status: varchar('status', { length: 30 }).default('pending').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_claim_items_claim_id').on(table.claimId),
+    index('idx_claim_items_subject_date').on(table.subjectId, table.sessionDate),
+  ]
+);
+
+export const claimAuditLogs = pgTable(
+  'claim_audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => attendanceClaims.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    previousStatus: varchar('previous_status', { length: 40 }),
+    newStatus: varchar('new_status', { length: 40 }).notNull(),
+    changedByRole: varchar('changed_by_role', { length: 30 }).default('student').notNull(), // 'student', 'institution'
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_claim_audit_claim_id').on(table.claimId),
+    index('idx_claim_audit_user_id').on(table.userId),
+  ]
+);
+
+export type CalendarEvent = typeof calendarEvents.$inferSelect;
+export type NewCalendarEvent = typeof calendarEvents.$inferInsert;
+export type Certificate = typeof certificates.$inferSelect;
+export type NewCertificate = typeof certificates.$inferInsert;
+export type AttendanceClaim = typeof attendanceClaims.$inferSelect;
+export type NewAttendanceClaim = typeof attendanceClaims.$inferInsert;
+export type AttendanceClaimItem = typeof attendanceClaimItems.$inferSelect;
+export type NewAttendanceClaimItem = typeof attendanceClaimItems.$inferInsert;
+export type ClaimAuditLog = typeof claimAuditLogs.$inferSelect;
+export type NewClaimAuditLog = typeof claimAuditLogs.$inferInsert;

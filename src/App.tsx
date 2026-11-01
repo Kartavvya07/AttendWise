@@ -10,7 +10,6 @@ import { Today } from '@/components/Today';
 import { Timetable } from '@/components/Timetable';
 import { History } from '@/components/History';
 import { Settings } from '@/components/Settings';
-import { Chatbot } from '@/components/Chatbot';
 import { AuthModal } from '@/components/AuthModal';
 import {
   LayoutDashboard,
@@ -18,7 +17,6 @@ import {
   CalendarDays,
   History as HistoryIcon,
   Settings as SettingsIcon,
-  Bot,
   User,
   LogOut,
   LogIn,
@@ -105,7 +103,7 @@ function MainContent() {
 
         <main>
           <Tabs defaultValue="today" className="w-full">
-            <TabsList className="grid w-full grid-cols-6 mb-8">
+            <TabsList className="grid w-full grid-cols-5 mb-8">
               <TabsTrigger value="dashboard" className="flex items-center gap-2">
                 <LayoutDashboard className="w-4 h-4" />
                 <span className="hidden sm:inline">Dashboard</span>
@@ -121,10 +119,6 @@ function MainContent() {
               <TabsTrigger value="history" className="flex items-center gap-2">
                 <HistoryIcon className="w-4 h-4" />
                 <span className="hidden sm:inline">History</span>
-              </TabsTrigger>
-              <TabsTrigger value="assistant" className="flex items-center gap-2">
-                <Bot className="w-4 h-4" />
-                <span className="hidden sm:inline">Assistant</span>
               </TabsTrigger>
               <TabsTrigger value="settings" className="flex items-center gap-2">
                 <SettingsIcon className="w-4 h-4" />
@@ -146,10 +140,6 @@ function MainContent() {
 
             <TabsContent value="history" className="mt-0">
               <History />
-            </TabsContent>
-
-            <TabsContent value="assistant" className="mt-0">
-              <Chatbot />
             </TabsContent>
 
             <TabsContent value="settings" className="mt-0">
