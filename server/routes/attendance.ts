@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { eq, and, desc, inArray } from 'drizzle-orm';
+import { eq, and, desc, inArray, or, sql, ne } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   subjects,
@@ -35,6 +35,34 @@ const createSubjectSchema = z
   })
   .refine(
     (data) => !data.personalTarget || data.personalTarget >= data.requiredThreshold,
+    {
+      message: 'Personal target cannot be lower than the required threshold',
+      path: ['personalTarget'],
+    }
+  );
+
+const updateSubjectSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Subject name cannot be empty').max(100).optional(),
+    code: z.string().trim().max(50).optional().nullable(),
+    type: z.enum(['Theory', 'Lab', 'Seminar', 'Tutorial']).optional(),
+    requiredThreshold: z.coerce.number().min(1).max(100).optional(),
+    personalTarget: z.coerce.number().min(1).max(100).optional().nullable(),
+    unitWeight: z.coerce.number().int().min(1).max(10).optional(),
+    instructor: z.string().trim().max(100).optional().nullable(),
+    room: z.string().trim().max(50).optional().nullable(),
+  })
+  .refine(
+    (data) => {
+      if (
+        data.personalTarget !== undefined &&
+        data.personalTarget !== null &&
+        data.requiredThreshold !== undefined
+      ) {
+        return data.personalTarget >= data.requiredThreshold;
+      }
+      return true;
+    },
     {
       message: 'Personal target cannot be lower than the required threshold',
       path: ['personalTarget'],
@@ -80,27 +108,29 @@ const correctSessionSchema = z.object({
 /* -------------------------------------------------------------------------- */
 
 /**
- * GET /api/subjects - List subjects for user (optionally filtered by semester)
+ * GET /api/subjects - List subjects for user (optionally filtered by semester and archival status)
  */
 attendanceRouter.get('/subjects', async (req: Request, res: Response) => {
-  const { semesterId } = req.query;
+  const { semesterId, includeArchived } = req.query;
 
   try {
-    let query = db
+    const shouldIncludeArchived = includeArchived === 'true' || includeArchived === '1';
+    const conditions = [eq(subjects.userId, req.user!.id)];
+
+    if (!shouldIncludeArchived) {
+      conditions.push(eq(subjects.isArchived, false));
+    }
+
+    if (semesterId && typeof semesterId === 'string') {
+      conditions.push(eq(subjects.semesterId, semesterId));
+    }
+
+    const result = await db
       .select()
       .from(subjects)
-      .where(
-        and(
-          eq(subjects.userId, req.user!.id),
-          eq(subjects.isArchived, false),
-          semesterId && typeof semesterId === 'string'
-            ? eq(subjects.semesterId, semesterId)
-            : undefined
-        )
-      )
+      .where(and(...conditions))
       .orderBy(subjects.name);
 
-    const result = await query;
     return res.status(200).json({ subjects: result });
   } catch (error) {
     console.error('Error fetching subjects:', error);
@@ -135,19 +165,52 @@ attendanceRouter.post('/subjects', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Semester not found or unauthorized' });
     }
 
+    // Check for duplicate active subjects with the same name or code in this semester
+    const trimmedName = data.name.trim();
+    const trimmedCode = data.code ? data.code.trim() : null;
+
+    const duplicateCheckConditions = [
+      eq(subjects.userId, req.user!.id),
+      eq(subjects.semesterId, data.semesterId),
+      eq(subjects.isArchived, false),
+    ];
+
+    if (trimmedCode && trimmedCode.length > 0) {
+      duplicateCheckConditions.push(
+        or(
+          sql`LOWER(${subjects.name}) = LOWER(${trimmedName})`,
+          sql`LOWER(${subjects.code}) = LOWER(${trimmedCode})`
+        )!
+      );
+    } else {
+      duplicateCheckConditions.push(sql`LOWER(${subjects.name}) = LOWER(${trimmedName})`);
+    }
+
+    const duplicateCheck = await db
+      .select({ id: subjects.id, name: subjects.name, code: subjects.code })
+      .from(subjects)
+      .where(and(...duplicateCheckConditions))
+      .limit(1);
+
+    if (duplicateCheck.length > 0) {
+      return res.status(409).json({
+        error: 'An active subject with this name or code already exists in this semester',
+      });
+    }
+
     const [newSubject] = await db
       .insert(subjects)
       .values({
         semesterId: data.semesterId,
         userId: req.user!.id,
-        name: data.name,
-        code: data.code,
+        name: trimmedName,
+        code: trimmedCode || undefined,
         type: data.type,
         requiredThreshold: data.requiredThreshold.toFixed(2),
         personalTarget: data.personalTarget ? data.personalTarget.toFixed(2) : undefined,
         unitWeight: data.unitWeight,
-        instructor: data.instructor,
-        room: data.room,
+        instructor: data.instructor ? data.instructor.trim() : undefined,
+        room: data.room ? data.room.trim() : undefined,
       })
       .returning();
 
@@ -179,6 +242,278 @@ attendanceRouter.get('/subjects/:id', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error retrieving subject:', error);
     return res.status(500).json({ error: 'Failed to retrieve subject' });
+  }
+});
+
+/**
+ * PUT /api/subjects/:id - Update subject details
+ */
+attendanceRouter.put('/subjects/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const parseResult = updateSubjectSchema.safeParse(req.body);
+
+  if (!parseResult.success) {
+    return res.status(400).json({
+      error: 'Validation failed',
+      details: parseResult.error.flatten().fieldErrors,
+    });
+  }
+
+  const data = parseResult.data;
+
+  try {
+    // 1. Verify existence and ownership
+    const [existingSubject] = await db
+      .select()
+      .from(subjects)
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .limit(1);
+
+    if (!existingSubject) {
+      return res.status(404).json({ error: 'Subject not found' });
+    }
+
+    // 2. Cross-field threshold validation against existing record
+    const effectiveRequired =
+      data.requiredThreshold !== undefined
+        ? data.requiredThreshold
+        : Number(existingSubject.requiredThreshold);
+
+    const effectivePersonal =
+      data.personalTarget !== undefined
+        ? data.personalTarget
+        : existingSubject.personalTarget
+        ? Number(existingSubject.personalTarget)
+        : null;
+
+    if (
+      effectivePersonal !== null &&
+      effectivePersonal !== undefined &&
+      effectivePersonal < effectiveRequired
+    ) {
+      return res.status(400).json({
+        error: 'Personal target cannot be lower than the required threshold',
+        details: {
+          personalTarget: ['Personal target cannot be lower than the required threshold'],
+        },
+      });
+    }
+
+    // 3. Duplicate check if name or code is being modified
+    const targetName = data.name !== undefined ? data.name.trim() : existingSubject.name;
+    const targetCode =
+      data.code !== undefined
+        ? data.code ? data.code.trim() : null
+        : existingSubject.code;
+
+    const duplicateCheckConditions = [
+      eq(subjects.userId, req.user!.id),
+      eq(subjects.semesterId, existingSubject.semesterId),
+      eq(subjects.isArchived, false),
+      ne(subjects.id, id),
+    ];
+
+    if (targetCode && targetCode.length > 0) {
+      duplicateCheckConditions.push(
+        or(
+          sql`LOWER(${subjects.name}) = LOWER(${targetName})`,
+          sql`LOWER(${subjects.code}) = LOWER(${targetCode})`
+        )!
+      );
+    } else {
+      duplicateCheckConditions.push(sql`LOWER(${subjects.name}) = LOWER(${targetName})`);
+    }
+
+    const duplicate = await db
+      .select({ id: subjects.id })
+      .from(subjects)
+      .where(and(...duplicateCheckConditions))
+      .limit(1);
+
+    if (duplicate.length > 0) {
+      return res.status(409).json({
+        error: 'An active subject with this name or code already exists in this semester',
+      });
+    }
+
+    // 4. Build update payload
+    const updatePayload: Partial<typeof subjects.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+
+    if (data.name !== undefined) updatePayload.name = data.name.trim();
+    if (data.code !== undefined) updatePayload.code = data.code ? data.code.trim() : null;
+    if (data.type !== undefined) updatePayload.type = data.type;
+    if (data.requiredThreshold !== undefined)
+      updatePayload.requiredThreshold = data.requiredThreshold.toFixed(2);
+    if (data.personalTarget !== undefined)
+      updatePayload.personalTarget = data.personalTarget ? data.personalTarget.toFixed(2) : null;
+    if (data.unitWeight !== undefined) updatePayload.unitWeight = data.unitWeight;
+    if (data.instructor !== undefined)
+      updatePayload.instructor = data.instructor ? data.instructor.trim() : null;
+    if (data.room !== undefined) updatePayload.room = data.room ? data.room.trim() : null;
+
+    const [updatedSubject] = await db
+      .update(subjects)
+      .set(updatePayload)
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .returning();
+
+    return res.status(200).json({ subject: updatedSubject });
+  } catch (error) {
+    console.error('Error updating subject:', error);
+    return res.status(500).json({ error: 'Failed to update subject' });
+  }
+});
+
+/**
+ * DELETE /api/subjects/:id - Safe non-destructive subject archival
+ * Preserves historical sessions, baselines, and audit logs.
+ */
+attendanceRouter.delete('/subjects/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+
+  try {
+    const [existing] = await db
+      .select()
+      .from(subjects)
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .limit(1);
+
+    if (!existing) {
+      return res.status(404).json({ error: 'Subject not found' });
+    }
+
+    const [archivedSubject] = await db
+      .update(subjects)
+      .set({
+        isArchived: true,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .returning();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Subject safely archived',
+      subject: archivedSubject,
+    });
+  } catch (error) {
+    console.error('Error archiving subject:', error);
+    return res.status(500).json({ error: 'Failed to archive subject' });
+  }
+});
+
+/**
+ * PATCH /api/subjects/:id/archive - Explicit subject archival
+ */
+attendanceRouter.patch('/subjects/:id/archive', async (req: Request, res: Response) => {
+  const { id } = req.params;
+
+  try {
+    const [existing] = await db
+      .select()
+      .from(subjects)
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .limit(1);
+
+    if (!existing) {
+      return res.status(404).json({ error: 'Subject not found' });
+    }
+
+    const [archivedSubject] = await db
+      .update(subjects)
+      .set({
+        isArchived: true,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .returning();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Subject safely archived',
+      subject: archivedSubject,
+    });
+  } catch (error) {
+    console.error('Error archiving subject:', error);
+    return res.status(500).json({ error: 'Failed to archive subject' });
+  }
+});
+
+/**
+ * PATCH /api/subjects/:id/unarchive - Unarchive subject
+ */
+attendanceRouter.patch('/subjects/:id/unarchive', async (req: Request, res: Response) => {
+  const { id } = req.params;
+
+  try {
+    const [existing] = await db
+      .select()
+      .from(subjects)
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .limit(1);
+
+    if (!existing) {
+      return res.status(404).json({ error: 'Subject not found' });
+    }
+
+    if (!existing.isArchived) {
+      return res.status(200).json({
+        success: true,
+        message: 'Subject is already active',
+        subject: existing,
+      });
+    }
+
+    // Check duplicate among active subjects in semester
+    const duplicateConditions = [
+      eq(subjects.userId, req.user!.id),
+      eq(subjects.semesterId, existing.semesterId),
+      eq(subjects.isArchived, false),
+      ne(subjects.id, id),
+    ];
+
+    if (existing.code && existing.code.trim().length > 0) {
+      duplicateConditions.push(
+        or(
+          sql`LOWER(${subjects.name}) = LOWER(${existing.name.trim()})`,
+          sql`LOWER(${subjects.code}) = LOWER(${existing.code.trim()})`
+        )!
+      );
+    } else {
+      duplicateConditions.push(sql`LOWER(${subjects.name}) = LOWER(${existing.name.trim()})`);
+    }
+
+    const duplicate = await db
+      .select({ id: subjects.id })
+      .from(subjects)
+      .where(and(...duplicateConditions))
+      .limit(1);
+
+    if (duplicate.length > 0) {
+      return res.status(409).json({
+        error: 'Cannot unarchive: an active subject with this name or code already exists in this semester',
+      });
+    }
+
+    const [unarchivedSubject] = await db
+      .update(subjects)
+      .set({
+        isArchived: false,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(subjects.id, id), eq(subjects.userId, req.user!.id)))
+      .returning();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Subject unarchived successfully',
+      subject: unarchivedSubject,
+    });
+  } catch (error) {
+    console.error('Error unarchiving subject:', error);
+    return res.status(500).json({ error: 'Failed to unarchive subject' });
   }
 });
 

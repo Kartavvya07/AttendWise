@@ -16,6 +16,7 @@ import {
   Flag,
   BookOpen,
   Archive,
+  Loader2,
 } from 'lucide-react';
 import {
   BarChart,
@@ -61,6 +62,16 @@ export function Dashboard() {
         onBack={() => setSelectedSubjectId(null)}
         onRefreshParent={refreshData}
       />
+    );
+  }
+
+  // Distinct initial loading state
+  if (isLoading && semesters.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-24 space-y-3">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        <p className="text-sm text-muted-foreground">Loading your academic term and subjects...</p>
+      </div>
     );
   }
 
@@ -124,10 +135,10 @@ export function Dashboard() {
                 className={
                   activeSemester.status === 'active'
                     ? 'border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 text-[10px]'
-                    : 'text-muted-foreground text-[10px]'
+                    : 'border-amber-300 text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 text-[10px]'
                 }
               >
-                {activeSemester.status === 'active' ? 'Active Term' : 'Archived Term'}
+                {activeSemester.status === 'active' ? 'Current Term' : 'Historical Term (Archived)'}
               </Badge>
             )}
           </div>
@@ -153,6 +164,7 @@ export function Dashboard() {
                 value={activeSemesterId || ''}
                 onChange={(e) => selectSemester(e.target.value)}
                 className="text-xs border rounded-md px-3 py-1.5 bg-background font-medium focus:ring-1 focus:ring-primary focus:outline-none"
+                aria-label="Select Semester"
               >
                 {semesters.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -163,19 +175,6 @@ export function Dashboard() {
             </div>
           )}
 
-          {activeSemester && activeSemester.status === 'active' && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleArchive}
-              title="Archive Semester"
-              className="text-xs gap-1 text-muted-foreground hover:text-foreground"
-            >
-              <Archive className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Archive</span>
-            </Button>
-          )}
-
           <Button
             variant="outline"
             size="sm"
@@ -183,10 +182,10 @@ export function Dashboard() {
             className="text-xs gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" />
-            New Semester
+            New Term
           </Button>
 
-          {activeSemesterId && (
+          {activeSemesterId && activeSemester?.status === 'active' && (
             <Button
               size="sm"
               onClick={() => setShowSubjectModal(true)}
@@ -198,6 +197,15 @@ export function Dashboard() {
           )}
         </div>
       </div>
+
+      {/* Historical Term Notice Banner */}
+      {activeSemester && activeSemester.status === 'archived' && (
+        <div className="p-3 bg-muted/60 border rounded-lg text-xs text-muted-foreground flex items-center justify-between">
+          <span>
+            You are viewing archived attendance records for <strong>{activeSemester.name}</strong>. Historical data is preserved for your reference.
+          </span>
+        </div>
+      )}
 
       {/* Offline Migration Banner */}
       {hasLocalDataToMigrate && (
@@ -241,11 +249,10 @@ export function Dashboard() {
               </div>
               <div className="flex items-baseline gap-3 mt-1">
                 <span
-                  className={`text-4xl font-black tracking-tight ${
-                    overallPercentage >= defaultThreshold
+                  className={`text-4xl font-black tracking-tight ${overallPercentage >= defaultThreshold
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-red-600 dark:text-red-400'
-                  }`}
+                    }`}
                 >
                   {overallPercentage.toFixed(1)}%
                 </span>
@@ -404,13 +411,12 @@ export function Dashboard() {
                   <div className="flex items-baseline justify-between">
                     <div>
                       <div
-                        className={`text-3xl font-black tracking-tight ${
-                          meetsSafety
+                        className={`text-3xl font-black tracking-tight ${meetsSafety
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : meetsReq
-                            ? 'text-yellow-600 dark:text-yellow-400'
-                            : 'text-red-600 dark:text-red-400'
-                        }`}
+                              ? 'text-yellow-600 dark:text-yellow-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
                       >
                         {subject.percentage.toFixed(1)}%
                       </div>
@@ -423,19 +429,18 @@ export function Dashboard() {
 
                     <div className="flex flex-col items-end gap-1">
                       <span
-                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                          subject.confidence === 'verified'
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${subject.confidence === 'verified'
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                             : subject.confidence === 'estimated'
-                            ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                        }`}
+                              ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}
                       >
                         {subject.confidence === 'verified'
                           ? 'Verified'
                           : subject.isPercentageOnly
-                          ? 'Percentage Only'
-                          : 'Estimated'}
+                            ? 'Percentage Only'
+                            : 'Estimated'}
                       </span>
                     </div>
                   </div>

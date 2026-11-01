@@ -15,11 +15,13 @@ import {
   Edit2,
   Ban,
   HelpCircle,
+  Archive,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { BaselineModal } from './BaselineModal';
+import { EditSubjectModal } from './EditSubjectModal';
 import { api } from '@/src/lib/api';
 import { format } from 'date-fns';
 
@@ -138,6 +140,28 @@ export function SubjectDetail({ subjectId, onBack, onRefreshParent }: Props) {
   const [correctReason, setCorrectReason] = useState('');
   const [isSubmittingCorrection, setIsSubmittingCorrection] = useState(false);
   const [correctionError, setCorrectionError] = useState<string | null>(null);
+
+  // Subject Edit and Archival state
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
+
+  const handleArchiveSubject = async () => {
+    if (!data) return;
+    const confirmArchive = window.confirm(
+      `Archive "${data.subject.name}"?\n\nThis is safe and non-destructive. All historical attendance records and class sessions are preserved and remain viewable in your History ledger.`
+    );
+    if (!confirmArchive) return;
+
+    setIsArchiving(true);
+    try {
+      await api.delete(`/api/subjects/${data.subject.id}`);
+      if (onRefreshParent) onRefreshParent();
+      onBack();
+    } catch (err: any) {
+      alert(err.message || 'Failed to archive subject');
+      setIsArchiving(false);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
@@ -278,15 +302,39 @@ export function SubjectDetail({ subjectId, onBack, onRefreshParent }: Props) {
           <ArrowLeft className="w-4 h-4" /> All Subjects
         </Button>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setShowBaselineModal(true)}
-          className="gap-1.5 text-xs"
-        >
-          <HistoryIcon className="w-3.5 h-3.5" />
-          {baseline ? 'Update Baseline' : 'Set Baseline'}
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowEditModal(true)}
+            className="gap-1.5 text-xs"
+          >
+            <Edit2 className="w-3.5 h-3.5" />
+            Edit Subject
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowBaselineModal(true)}
+            className="gap-1.5 text-xs"
+          >
+            <HistoryIcon className="w-3.5 h-3.5" />
+            {baseline ? 'Update Baseline' : 'Set Baseline'}
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleArchiveSubject}
+            disabled={isArchiving}
+            title="Archive this subject safely"
+            className="gap-1.5 text-xs text-muted-foreground hover:text-destructive"
+          >
+            <Archive className="w-3.5 h-3.5" />
+            Archive
+          </Button>
+        </div>
       </div>
 
       {/* Subject Header */}
@@ -757,6 +805,19 @@ export function SubjectDetail({ subjectId, onBack, onRefreshParent }: Props) {
         onClose={() => setShowBaselineModal(false)}
         onBaselineSaved={handleBaselineSaved}
       />
+
+      {/* Edit Subject Modal */}
+      {showEditModal && data && (
+        <EditSubjectModal
+          isOpen={showEditModal}
+          onClose={() => setShowEditModal(false)}
+          onSubjectUpdated={() => {
+            loadData();
+            if (onRefreshParent) onRefreshParent();
+          }}
+          subject={data.subject}
+        />
+      )}
     </div>
   );
 }

@@ -148,6 +148,31 @@ interface AttendanceContextType {
     date?: Date
   ) => Promise<void>;
   deleteLog: (id: string) => Promise<void>;
+  createSubject: (payload: {
+    semesterId: string;
+    name: string;
+    code?: string;
+    type?: string;
+    requiredThreshold?: number;
+    personalTarget?: number;
+    unitWeight?: number;
+    instructor?: string;
+    room?: string;
+  }) => Promise<{ success: boolean; subject?: ServerSubject; error?: string }>;
+  updateSubject: (
+    id: string,
+    updates: {
+      name?: string;
+      code?: string | null;
+      type?: string;
+      requiredThreshold?: number;
+      personalTarget?: number | null;
+      unitWeight?: number;
+      instructor?: string | null;
+      room?: string | null;
+    }
+  ) => Promise<{ success: boolean; subject?: ServerSubject; error?: string }>;
+  archiveSubject: (id: string) => Promise<{ success: boolean; error?: string }>;
   getSubjectStats: () => SubjectStats[];
   updateSubjectBase: (
     subjectId: string,
@@ -297,83 +322,15 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         setActiveSemesterName(null);
       }
 
-      // If user has no subjects on the server yet, automatically seed initial subjects into their semester
-      if (overviewRes.overview.length === 0 && overviewRes.activeSemester && allSemesters.length <= 1) {
-        const semesterId = overviewRes.activeSemester.id;
-        const subjectIdMap = new Map<string, string>(); // localId -> serverId
+      // Populate authoritative stats from overview
+      mapOverviewToStats(overviewRes.overview);
 
-        for (const initSubj of initialSubjects) {
-          try {
-            const created = await api.post<{ subject: ServerSubject }>('/api/subjects', {
-              semesterId,
-              name: initSubj.name,
-              code: initSubj.id.toUpperCase(),
-              type: initSubj.type,
-              requiredThreshold: 75.0,
-              unitWeight: initSubj.type === 'Lab' ? 2 : 1,
-            });
-
-            subjectIdMap.set(initSubj.id, created.subject.id);
-
-            // Set initial baseline
-            if (initSubj.baseTotal > 0) {
-              await api.post(`/api/subjects/${created.subject.id}/baselines`, {
-                baselineMethod: 'exact_counts',
-                effectiveDate: format(new Date(), 'yyyy-MM-dd'),
-                attendedUnits: initSubj.baseAttended,
-                conductedUnits: initSubj.baseTotal,
-                sourceType: 'manual_entry',
-                confidenceLevel: 'verified',
-              });
-            }
-          } catch (err) {
-            console.error(`Failed to auto-seed subject ${initSubj.name}:`, err);
-          }
-        }
-
-        // Seed initial timetable entries for seeded subjects
-        for (const initEntry of initialTimetable) {
-          const sId = subjectIdMap.get(initEntry.subjectId);
-          if (sId) {
-            try {
-              const periodMatch = initEntry.id.match(/-(\d+)$/);
-              const periodNumber = periodMatch ? parseInt(periodMatch[1], 10) : 1;
-              await api.post('/api/timetable', {
-                semesterId,
-                subjectId: sId,
-                dayOfWeek: initEntry.day,
-                startTime: initEntry.startTime,
-                endTime: initEntry.endTime,
-                sessionType: 'Theory',
-                periodNumber,
-              });
-            } catch (err) {
-              console.error(`Failed to auto-seed timetable slot ${initEntry.id}:`, err);
-            }
-          }
-        }
-
-        // Re-fetch seeded overview
-        const refetched = await api.get<{
-          activeSemester: ServerSemester | null;
-          overview: Array<{ subject: ServerSubject; summary: any }>;
-        }>(overviewUrl);
-        mapOverviewToStats(refetched.overview);
-      } else {
-        mapOverviewToStats(overviewRes.overview);
-      }
-
-      // Also ensure all subjects for target semester are loaded
+      // Also ensure all active subjects for target semester are loaded (including newly created ones without sessions)
       if (targetId) {
         try {
           const subjectsRes = await api.get<{ subjects: ServerSubject[] }>(`/api/subjects?semesterId=${targetId}`);
-          if (subjectsRes.subjects && subjectsRes.subjects.length > 0) {
-            setServerSubjects((prev) => {
-              const map = new Map<string, ServerSubject>();
-              prev.forEach((s) => map.set(s.id, s));
-              subjectsRes.subjects.forEach((s) => map.set(s.id, s));
-              return Array.from(map.values());
-            });
+          if (subjectsRes.subjects) {
+            setServerSubjects(subjectsRes.subjects);
           }
         } catch (e) {
           // Ignore if subjects endpoint fails
@@ -867,13 +824,70 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const createSubject = async (payload: {
+    semesterId: string;
+    name: string;
+    code?: string;
+    type?: string;
+    requiredThreshold?: number;
+    personalTarget?: number;
+    unitWeight?: number;
+    instructor?: string;
+    room?: string;
+  }): Promise<{ success: boolean; subject?: ServerSubject; error?: string }> => {
+    try {
+      const res = await api.post<{ subject: ServerSubject }>('/api/subjects', payload);
+      await refreshData(payload.semesterId);
+      return { success: true, subject: res.subject };
+    } catch (err: any) {
+      return { success: false, error: err.message || 'Failed to create subject' };
+    }
+  };
+
+  const updateSubject = async (
+    id: string,
+    updates: {
+      name?: string;
+      code?: string | null;
+      type?: string;
+      requiredThreshold?: number;
+      personalTarget?: number | null;
+      unitWeight?: number;
+      instructor?: string | null;
+      room?: string | null;
+    }
+  ): Promise<{ success: boolean; subject?: ServerSubject; error?: string }> => {
+    try {
+      const res = await api.put<{ subject: ServerSubject }>(`/api/subjects/${id}`, updates);
+      await refreshData(activeSemesterId || undefined);
+      return { success: true, subject: res.subject };
+    } catch (err: any) {
+      return { success: false, error: err.message || 'Failed to update subject' };
+    }
+  };
+
+  const archiveSubject = async (
+    id: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      await api.delete(`/api/subjects/${id}`);
+      if (selectedSubjectId === id) {
+        setSelectedSubjectId(null);
+      }
+      await refreshData(activeSemesterId || undefined);
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message || 'Failed to archive subject' };
+    }
+  };
+
   /**
    * Computes statistics for dashboard and UI.
    * If authenticated, returns authoritative server-side deterministic stats.
    * If unauthenticated, uses local calculation engine as preview fallback.
    */
   const getSubjectStats = (): SubjectStats[] => {
-    if (user && serverStats.length > 0) {
+    if (user) {
       return serverStats;
     }
 
@@ -951,18 +965,19 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   }, [user, serverSessions, localSubjects, localLogs]);
 
   const effectiveSubjects: LocalSubject[] = useMemo(() => {
-    return user && serverSubjects.length > 0
-      ? serverSubjects.map((ss) => {
-          const stat = serverStats.find((st) => st.id === ss.id);
-          return {
-            id: ss.id,
-            name: ss.name,
-            type: (ss.type === 'Lab' ? 'Lab' : 'Theory') as 'Theory' | 'Lab',
-            baseAttended: stat ? stat.attended : 0,
-            baseTotal: stat ? stat.total : 0,
-          };
-        })
-      : localSubjects;
+    if (user) {
+      return serverSubjects.map((ss) => {
+        const stat = serverStats.find((st) => st.id === ss.id);
+        return {
+          id: ss.id,
+          name: ss.name,
+          type: (ss.type === 'Lab' ? 'Lab' : 'Theory') as 'Theory' | 'Lab',
+          baseAttended: stat ? stat.attended : 0,
+          baseTotal: stat ? stat.total : 0,
+        };
+      });
+    }
+    return localSubjects;
   }, [user, serverSubjects, serverStats, localSubjects]);
 
   return (
@@ -982,6 +997,9 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         setSelectedSubjectId,
         selectSemester,
         archiveSemester,
+        createSubject,
+        updateSubject,
+        archiveSubject,
         createTimetableEntry,
         updateTimetableEntry,
         deleteTimetableEntry,
