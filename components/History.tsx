@@ -35,9 +35,10 @@ export function History() {
   };
 
   const getSubjectCode = (log: AttendanceLog) => {
-    if (log.subjectCode) return log.subjectCode;
+    if (log.subjectCode && !isUuid(log.subjectCode)) return log.subjectCode;
     const found = subjects.find((s) => s.id === log.subjectId);
-    return (found as any)?.code || null;
+    const code = (found as any)?.code;
+    return code && !isUuid(code) ? code : null;
   };
 
   return (

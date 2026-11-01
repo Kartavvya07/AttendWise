@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { app } from '../app.js';
 import { pool, db } from '../db/client.js';
-import { sessionAuditLogs } from '../db/schema/index.js';
+import { sessionAuditLogs, subjects, semesters } from '../db/schema/index.js';
 import { eq } from 'drizzle-orm';
 import { SESSION_COOKIE_NAME } from '../lib/auth.js';
 
@@ -266,5 +266,122 @@ describe('Attendance API Ledger, Corrections & Authorization', () => {
     const afterDelete = await request(app).get('/api/sessions').set('Cookie', cookie1);
     const deletedSession = afterDelete.body.sessions.find((s: any) => s.id === session.id);
     expect(deletedSession).toBeUndefined();
+  });
+
+  it('Issue #3 Regression: GET /api/sessions preserves human-readable subject names across archived subjects, renamed subjects, and semester switches', async () => {
+    // 1. Create a subject "Chemistry 101" in semester1
+    const chemRes = await request(app)
+      .post('/api/subjects')
+      .set('Cookie', cookie1)
+      .send({
+        semesterId: semester1Id,
+        name: 'Chemistry 101',
+        code: 'CHM101',
+        type: 'Theory',
+        requiredThreshold: 75.0,
+      });
+    expect(chemRes.status).toBe(201);
+    const chemId = chemRes.body.subject.id;
+
+    // 2. Log an attendance session for Chemistry 101
+    const logRes = await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: chemId,
+        sessionDate: '2026-10-20',
+        periodNumber: 1,
+        status: 'conducted',
+        outcome: 'attended',
+      });
+    expect(logRes.status).toBe(201);
+
+    // 3. Scenario: Archived Subject
+    // Mark the subject as archived in DB
+    await db.update(subjects).set({ isArchived: true }).where(eq(subjects.id, chemId));
+
+    // Verify GET /api/sessions still resolves the human-readable subject name and code
+    let sessionsRes = await request(app).get('/api/sessions').set('Cookie', cookie1);
+    let chemSession = sessionsRes.body.sessions.find((s: any) => s.subjectId === chemId);
+    expect(chemSession).toBeDefined();
+    expect(chemSession.subjectName).toBe('Chemistry 101');
+    expect(chemSession.subjectCode).toBe('CHM101');
+    expect(chemSession.subjectName).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(chemSession.subjectCode).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+
+    // 4. Scenario: Renamed Subject
+    // Unarchive and rename the subject to "Advanced Chemistry"
+    await db.update(subjects).set({ isArchived: false, name: 'Advanced Chemistry', code: 'CHM201' }).where(eq(subjects.id, chemId));
+
+    sessionsRes = await request(app).get('/api/sessions').set('Cookie', cookie1);
+    chemSession = sessionsRes.body.sessions.find((s: any) => s.subjectId === chemId);
+    expect(chemSession).toBeDefined();
+    expect(chemSession.subjectName).toBe('Advanced Chemistry');
+    expect(chemSession.subjectCode).toBe('CHM201');
+
+    // 5. Scenario: Switching Semesters / Archived Semesters
+    // Create Semester 2 for User 1
+    const sem2Res = await request(app)
+      .post('/api/semesters')
+      .set('Cookie', cookie1)
+      .send({
+        institutionName: 'State Tech',
+        academicYear: '2026-2027',
+        name: 'Spring 2027',
+        startDate: '2027-01-10',
+        endDate: '2027-05-20',
+        status: 'active',
+      });
+    expect(sem2Res.status).toBe(201);
+    const sem2Id = sem2Res.body.semester.id;
+
+    // Create a subject "Algorithms" in Semester 2
+    const algoRes = await request(app)
+      .post('/api/subjects')
+      .set('Cookie', cookie1)
+      .send({
+        semesterId: sem2Id,
+        name: 'Algorithms',
+        code: 'CS301',
+        type: 'Theory',
+        requiredThreshold: 80.0,
+      });
+    expect(algoRes.status).toBe(201);
+    const algoId = algoRes.body.subject.id;
+
+    // Record session in Semester 2
+    await request(app)
+      .post('/api/sessions')
+      .set('Cookie', cookie1)
+      .send({
+        subjectId: algoId,
+        sessionDate: '2027-02-01',
+        periodNumber: 2,
+        status: 'conducted',
+        outcome: 'attended',
+      });
+
+    // Verify GET /api/sessions returns human-readable names for BOTH semester 1 (archived term) and semester 2 (active term)
+    sessionsRes = await request(app).get('/api/sessions').set('Cookie', cookie1);
+    const sem1Record = sessionsRes.body.sessions.find((s: any) => s.subjectId === chemId);
+    const sem2Record = sessionsRes.body.sessions.find((s: any) => s.subjectId === algoId);
+
+    expect(sem1Record).toBeDefined();
+    expect(sem1Record.subjectName).toBe('Advanced Chemistry');
+    expect(sem1Record.subjectCode).toBe('CHM201');
+
+    expect(sem2Record).toBeDefined();
+    expect(sem2Record.subjectName).toBe('Algorithms');
+    expect(sem2Record.subjectCode).toBe('CS301');
+
+    // Neither has a UUID as subjectName or subjectCode
+    expect(sem1Record.subjectName).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(sem2Record.subjectName).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    if (sem1Record.subjectCode) {
+      expect(sem1Record.subjectCode).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    }
+    if (sem2Record.subjectCode) {
+      expect(sem2Record.subjectCode).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    }
   });
 });
