@@ -420,6 +420,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     date: Date = new Date()
   ) => {
     const dateStr = format(date, 'yyyy-MM-dd');
+    const prevLocalLogs = localLogs;
+    const prevServerSessions = serverSessions;
 
     // 1. Update local state immediately for instant responsive UI feedback
     setLocalLogs((prev) => {
@@ -442,38 +444,72 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       return [...prev, newLog];
     });
 
-    // 2. If authenticated, persist to server ledger
+    // 2. If authenticated, persist to server ledger with optimistic update and rollback
     if (user) {
-      try {
-        // Map local subjectId (e.g. 'phy-theory') to server subjectId if necessary
-        const matchedServerSubject = serverSubjects.find(
+      // Map local subjectId (e.g. 'phy-theory') to server subjectId if necessary
+      const matchedServerSubject = serverSubjects.find(
+        (s) =>
+          s.id === subjectId ||
+          s.name.toLowerCase() === subjectId.toLowerCase() ||
+          s.code?.toLowerCase() === subjectId.toLowerCase()
+      );
+
+      const targetSubjectId = matchedServerSubject ? matchedServerSubject.id : subjectId;
+
+      // Map status to server outcome
+      let outcome: 'attended' | 'absent' | 'cancelled' = 'attended';
+      let sessionStatus: 'conducted' | 'cancelled' = 'conducted';
+
+      if (status === 'Absent') {
+        outcome = 'absent';
+      } else if (status === 'Cancelled') {
+        outcome = 'cancelled';
+        sessionStatus = 'cancelled';
+      }
+
+      // Determine period slot from timetable entry or scheduleId
+      const matchingEntry =
+        serverTimetable.find((t) => t.id === scheduleId) ||
+        localTimetable.find((t) => t.id === scheduleId);
+      const periodMatch = scheduleId.match(/-(\d+)$/);
+      const periodNumber =
+        matchingEntry?.periodNumber || (periodMatch ? parseInt(periodMatch[1], 10) : 1);
+
+      // Optimistically update serverSessions
+      setServerSessions((prev) => {
+        const idx = prev.findIndex(
           (s) =>
-            s.id === subjectId ||
-            s.name.toLowerCase() === subjectId.toLowerCase() ||
-            s.code?.toLowerCase() === subjectId.toLowerCase()
+            s.subjectId === targetSubjectId &&
+            s.sessionDate === dateStr &&
+            s.periodNumber === periodNumber
         );
-
-        const targetSubjectId = matchedServerSubject ? matchedServerSubject.id : subjectId;
-
-        // Map status to server outcome
-        let outcome: 'attended' | 'absent' | 'cancelled' = 'attended';
-        let sessionStatus: 'conducted' | 'cancelled' = 'conducted';
-
-        if (status === 'Absent') {
-          outcome = 'absent';
-        } else if (status === 'Cancelled') {
-          outcome = 'cancelled';
-          sessionStatus = 'cancelled';
+        if (idx >= 0) {
+          const updated = [...prev];
+          updated[idx] = {
+            ...updated[idx],
+            outcome,
+            status: sessionStatus,
+          };
+          return updated;
         }
+        const optimisticSession: ServerSession = {
+          id: crypto.randomUUID(),
+          subjectId: targetSubjectId,
+          subjectName: matchedServerSubject?.name,
+          subjectCode: matchedServerSubject?.code,
+          subjectType: matchedServerSubject?.type,
+          sessionDate: dateStr,
+          periodNumber,
+          startTime: matchingEntry?.startTime,
+          endTime: matchingEntry?.endTime,
+          status: sessionStatus,
+          outcome,
+          units: matchedServerSubject?.unitWeight || 1,
+        };
+        return [optimisticSession, ...prev];
+      });
 
-        // Determine period slot from timetable entry or scheduleId
-        const matchingEntry =
-          serverTimetable.find((t) => t.id === scheduleId) ||
-          localTimetable.find((t) => t.id === scheduleId);
-        const periodMatch = scheduleId.match(/-(\d+)$/);
-        const periodNumber =
-          matchingEntry?.periodNumber || (periodMatch ? parseInt(periodMatch[1], 10) : 1);
-
+      try {
         await api.post('/api/sessions', {
           subjectId: targetSubjectId,
           sessionDate: dateStr,
@@ -487,7 +523,11 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         // Refresh authoritative server stats
         await refreshData();
       } catch (err) {
-        console.error('Failed to persist session to server:', err);
+        console.error('Failed to persist session to server, rolling back optimistic state:', err);
+        // Roll back state on failure
+        setLocalLogs(prevLocalLogs);
+        setServerSessions(prevServerSessions);
+        throw err;
       }
     }
   };
