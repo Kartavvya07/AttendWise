@@ -117,21 +117,37 @@ export function NewSubjectModal({
               />
             </div>
             <div>
-              <label className="text-xs font-medium block mb-1">Subject Type</label>
-              <select
-                value={type}
-                onChange={(e) => {
-                  const t = e.target.value as any;
-                  setType(t);
-                  if (t === 'Lab') setUnitWeight(2);
-                }}
-                className="w-full px-3 py-2 text-sm rounded-md border bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="Theory">Theory Lecture</option>
-                <option value="Lab">Practical / Lab</option>
-                <option value="Tutorial">Tutorial</option>
-                <option value="Seminar">Seminar</option>
-              </select>
+              <label className="text-xs font-medium block mb-1">Is this a Lab class?</label>
+              <div className="grid grid-cols-2 gap-1.5 p-0.5 border rounded-md bg-muted/40 h-[38px] items-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setType('Theory');
+                    setUnitWeight(1);
+                  }}
+                  className={`h-[30px] px-2 text-xs font-medium rounded transition-all flex items-center justify-center ${
+                    type !== 'Lab'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  No (Theory)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setType('Lab');
+                    setUnitWeight(2);
+                  }}
+                  className={`h-[30px] px-2 text-xs font-medium rounded transition-all flex items-center justify-center ${
+                    type === 'Lab'
+                      ? 'bg-primary text-primary-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Yes (Lab)
+                </button>
+              </div>
             </div>
           </div>
 

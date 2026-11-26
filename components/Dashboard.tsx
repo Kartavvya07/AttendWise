@@ -78,13 +78,6 @@ export function Dashboard({ onNavigateTab }: DashboardProps) {
 
   const stats = getSubjectStats();
 
-  // Aggregate overall attendance across exact-count subjects
-  const exactSubjects = stats.filter((s) => !s.isPercentageOnly && s.total > 0);
-  const overallAttended = exactSubjects.reduce((sum, s) => sum + s.attended, 0);
-  const overallConducted = exactSubjects.reduce((sum, s) => sum + s.total, 0);
-  const overallPercentage =
-    overallConducted > 0 ? (overallAttended / overallConducted) * 100 : null;
-
   const thresholds = stats.map((s) => s.requiredThreshold ?? 75);
   const allThresholdsIdentical = thresholds.length > 0 && thresholds.every((t) => t === thresholds[0]);
   const defaultThreshold = thresholds.length > 0 ? thresholds[0] : 75;
@@ -311,46 +304,6 @@ export function Dashboard({ onNavigateTab }: DashboardProps) {
         </div>
       )}
 
-      {/* Overall Summary Card */}
-      {overallPercentage !== null && (
-        <Card className="bg-card border shadow-xs">
-          <CardContent className="p-5 flex items-center justify-between flex-wrap gap-4">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Overall Term Attendance ({activeSemesterName})
-              </div>
-              <div className="flex items-baseline gap-3 mt-1">
-                <span
-                  className={`text-4xl font-black tracking-tight ${
-                    overallPercentage >= defaultThreshold
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                >
-                  {overallPercentage.toFixed(1)}%
-                </span>
-                <span className="text-xs font-medium text-muted-foreground">
-                  {overallAttended} / {overallConducted} total classes
-                </span>
-              </div>
-            </div>
-
-            {onNavigateTab && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onNavigateTab('subjects')}
-                className="text-xs gap-1.5"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>View All Subjects</span>
-                <ArrowRight className="w-3 h-3" />
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
       {/* Attendance Chart */}
       <div>
         {stats.length > 0 ? (
@@ -433,14 +386,6 @@ export function Dashboard({ onNavigateTab }: DashboardProps) {
               <CardTitle className="text-base font-bold flex items-center gap-1.5">
                 <CalendarCheck className="w-4 h-4 text-primary" /> Recent Attendance Activity
               </CardTitle>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onNavigateTab && onNavigateTab('history')}
-                className="text-xs text-primary font-medium"
-              >
-                View Full History →
-              </Button>
             </div>
           </CardHeader>
           <CardContent>

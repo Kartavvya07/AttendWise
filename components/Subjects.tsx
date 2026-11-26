@@ -32,6 +32,7 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
     selectedSubjectId,
     setSelectedSubjectId,
     refreshData,
+    serverSubjects,
   } = useAttendance();
 
   const [showSubjectModal, setShowSubjectModal] = useState(false);
@@ -85,9 +86,6 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
               </Badge>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">
-            Click any subject card to inspect sessions, audit logs, and historical baselines.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -184,6 +182,8 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
             const target = subject.personalTarget || req;
             const meetsReq = subject.percentage >= req;
             const meetsSafety = subject.percentage >= target;
+            const serverSub = serverSubjects.find((s) => s.id === subject.id);
+            const isLab = serverSub?.type === 'Lab' || (subject as any).type === 'Lab' || subject.name.toLowerCase().includes('lab');
 
             return (
               <Card
@@ -202,11 +202,15 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
                       <h4 className="font-bold text-base text-foreground truncate group-hover:text-primary transition-colors">
                         {subject.name}
                       </h4>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
                         {subject.code && <span className="font-mono">{subject.code}</span>}
-                        <span>• Need {req}%</span>
+                        {isLab && (
+                          <span className="font-semibold px-1.5 py-0.5 rounded-sm bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-[10px]">
+                            Lab
+                          </span>
+                        )}
                         {subject.personalTarget && (
-                          <span className="text-emerald-600 font-medium">• Goal: {subject.personalTarget}%</span>
+                          <span className="text-emerald-600 font-medium">Goal: {subject.personalTarget}%</span>
                         )}
                       </div>
                     </div>
@@ -233,22 +237,6 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
                         </div>
                       )}
                     </div>
-
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                        subject.confidence === 'verified'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : subject.confidence === 'estimated'
-                          ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                      }`}
-                    >
-                      {subject.confidence === 'verified'
-                        ? 'Verified'
-                        : subject.isPercentageOnly
-                        ? 'Percentage Only'
-                        : 'Estimated'}
-                    </span>
                   </div>
 
                   <div className="pt-2 border-t text-xs flex items-center justify-between text-muted-foreground">
@@ -264,10 +252,6 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
                       ) : (
                         <span>On track</span>
                       )}
-                    </span>
-
-                    <span className="text-[11px] font-semibold text-primary group-hover:underline shrink-0">
-                      View Ledger →
                     </span>
                   </div>
                 </CardContent>

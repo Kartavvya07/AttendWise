@@ -472,10 +472,6 @@ export function CertificationVault() {
               {activeSemester?.name || 'Current Term'}
             </Badge>
           </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Store verified event certificates, submit multi-session attendance recovery claims, and simulate provisional
-            credits.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -529,12 +525,7 @@ export function CertificationVault() {
       {/* TAB 1: CLAIMS LEDGER */}
       {activeTab === 'claims' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-muted-foreground">
-              Official attendance is only modified by institution-verified approval. Student-reported approvals provide
-              provisional simulations.
-            </p>
-
+          <div className="flex items-center justify-end">
             <Button
               size="sm"
               variant="outline"

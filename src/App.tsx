@@ -9,7 +9,6 @@ import { Dashboard } from '@/components/Dashboard';
 import { Subjects } from '@/components/Subjects';
 import { Today } from '@/components/Today';
 import { Timetable } from '@/components/Timetable';
-import { History } from '@/components/History';
 import { CalendarPlanner } from '@/components/CalendarPlanner';
 import { CertificationVault } from '@/components/CertificationVault';
 import { Settings } from '@/components/Settings';
@@ -19,7 +18,6 @@ import {
   BookOpen,
   CalendarCheck,
   CalendarDays,
-  History as HistoryIcon,
   CalendarRange,
   Award,
   Settings as SettingsIcon,
@@ -108,7 +106,7 @@ function MainContent() {
         <main>
           <Tabs value={activeTab} onValueChange={(val) => setActiveTab(String(val))} className="w-full">
             <div className="w-full overflow-x-auto overflow-y-hidden pb-1 mb-6">
-              <TabsList className="w-full flex md:grid md:grid-cols-8 h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
+              <TabsList className="w-full flex md:grid md:grid-cols-7 h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
                 <TabsTrigger value="dashboard" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <LayoutDashboard className="w-4 h-4 shrink-0" />
                   <span className="truncate">Dashboard</span>
@@ -124,10 +122,6 @@ function MainContent() {
                 <TabsTrigger value="timetable" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <CalendarDays className="w-4 h-4 shrink-0" />
                   <span className="truncate">Timetable</span>
-                </TabsTrigger>
-                <TabsTrigger value="history" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <HistoryIcon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">History</span>
                 </TabsTrigger>
                 <TabsTrigger value="planner" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <CalendarRange className="w-4 h-4 shrink-0" />
@@ -158,10 +152,6 @@ function MainContent() {
 
             <TabsContent value="timetable" className="mt-0 outline-none">
               <Timetable />
-            </TabsContent>
-
-            <TabsContent value="history" className="mt-0 outline-none">
-              <History />
             </TabsContent>
 
             <TabsContent value="planner" className="mt-0 outline-none">

@@ -18,12 +18,15 @@ import {
   Loader2,
   Info,
   AlertCircle,
+  Edit2,
+  Trash2,
 } from 'lucide-react';
 import { format, addDays, subDays, isToday } from 'date-fns';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
 import { api } from '@/src/lib/api';
+import { TimetableModal } from '@/components/TimetableModal';
 
 const SUBJECT_COLORS = [
   'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30',
@@ -62,6 +65,8 @@ export function Today() {
     timetable,
     activeSemesterId,
     activeSemester,
+    deleteTimetableEntry,
+    refreshData,
   } = useAttendance();
 
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -70,10 +75,45 @@ export function Today() {
   const [suppressionReason, setSuppressionReason] = useState<string | null>(null);
   const [isLoadingExpected, setIsLoadingExpected] = useState(false);
   const [markingError, setMarkingError] = useState<string | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [entryToEdit, setEntryToEdit] = useState<ServerTimetableEntry | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const dayOfWeek = selectedDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
   const allSubjects = serverSubjects.length > 0 ? serverSubjects : subjects;
   const dateStr = format(selectedDate, 'yyyy-MM-dd');
+
+  const handleOpenEdit = (schedule: any) => {
+    const matching = timetable.find((t) => t.id === schedule.id) || {
+      id: schedule.id,
+      semesterId: schedule.semesterId || activeSemesterId || '',
+      subjectId: schedule.subjectId,
+      subjectName: schedule.subjectName,
+      subjectCode: schedule.subjectCode,
+      dayOfWeek: schedule.dayOfWeek ?? schedule.day ?? dayOfWeek,
+      startTime: schedule.startTime,
+      endTime: schedule.endTime,
+      room: schedule.room,
+      sessionType: schedule.sessionType || 'Theory',
+      periodNumber: schedule.periodNumber || 1,
+    };
+    setEntryToEdit(matching as ServerTimetableEntry);
+    setEditModalOpen(true);
+  };
+
+  const handleDelete = async (id: string) => {
+    if (deletingId === id) {
+      await deleteTimetableEntry(id);
+      setDeletingId(null);
+      await fetchDaySchedule();
+      if (refreshData) await refreshData();
+    } else {
+      setDeletingId(id);
+      setTimeout(() => {
+        setDeletingId((prev) => (prev === id ? null : prev));
+      }, 4000);
+    }
+  };
 
   // Fetch Calendar-Aware Expected Sessions
   const fetchDaySchedule = useCallback(async () => {
@@ -317,6 +357,8 @@ export function Today() {
               const subjectCode = schedule.subjectCode || (subj as any)?.code;
               const colorClasses = getSubjectColor(subjectName);
 
+              const isLab = schedule.sessionType === 'Lab' || subj?.type === 'Lab' || subjectName.toLowerCase().includes('lab');
+
               return (
                 <Card
                   key={`${schedule.id}-${schedule.periodNumber}`}
@@ -330,17 +372,14 @@ export function Today() {
                 >
                   <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 flex-wrap text-xs">
-                        <span className="font-mono font-medium text-muted-foreground flex items-center gap-1 bg-muted px-2 py-0.5 rounded-sm">
-                          <Clock className="w-3 h-3 text-muted-foreground" />
+                      <div className="flex items-center gap-2.5 flex-wrap text-xs">
+                        <span className="text-sm sm:text-base font-bold tracking-tight text-foreground flex items-center gap-1.5 bg-muted/80 px-2.5 py-1 rounded-md">
+                          <Clock className="w-4 h-4 text-primary shrink-0" />
                           {schedule.startTime} - {schedule.endTime}
                         </span>
-                        <span className={cn('px-2 py-0.5 rounded-sm font-medium border text-[11px]', colorClasses)}>
-                          {schedule.sessionType || 'Theory'}
-                        </span>
-                        {schedule.periodNumber > 1 && (
-                          <span className="px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground font-mono text-[10px]">
-                            Period #{schedule.periodNumber}
+                        {isLab && (
+                          <span className="px-2 py-0.5 rounded-sm font-semibold border text-xs bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30">
+                            Lab
                           </span>
                         )}
                         {existingLog && (
@@ -407,6 +446,32 @@ export function Today() {
                         <Ban className="w-3.5 h-3.5" />
                         Did Not Happen
                       </Button>
+
+                      <div className="flex items-center gap-1 border-l pl-2 ml-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleOpenEdit(schedule)}
+                          className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                          title="Edit class schedule"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={deletingId === schedule.id ? 'destructive' : 'ghost'}
+                          onClick={() => handleDelete(schedule.id)}
+                          className={cn(
+                            'h-8 text-xs',
+                            deletingId === schedule.id
+                              ? 'px-2'
+                              : 'w-8 p-0 text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40'
+                          )}
+                          title={deletingId === schedule.id ? 'Click again to confirm delete' : 'Delete class'}
+                        >
+                          {deletingId === schedule.id ? 'Confirm?' : <Trash2 className="w-3.5 h-3.5" />}
+                        </Button>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>
@@ -415,6 +480,17 @@ export function Today() {
           </div>
         </div>
       )}
+
+      {/* Timetable Edit Modal */}
+      <TimetableModal
+        isOpen={editModalOpen}
+        onClose={() => {
+          setEditModalOpen(false);
+          fetchDaySchedule();
+        }}
+        initialEntry={entryToEdit}
+        defaultDayOfWeek={dayOfWeek}
+      />
     </div>
   );
 }

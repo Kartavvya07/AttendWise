@@ -279,9 +279,6 @@ export function CalendarPlanner() {
               {activeSemester?.name || 'Current Term'}
             </Badge>
           </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Deterministic risk modeling, safe absence allowances, and holiday schedule suppression.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
