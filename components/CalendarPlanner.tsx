@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import type React from 'react';
 import { useAttendance } from '@/lib/useAttendance';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Calendar } from '@/components/ui/calendar';
 import {
   CalendarRange,
   Calendar as CalendarIcon,
@@ -12,17 +13,15 @@ import {
   Trash2,
   AlertTriangle,
   CheckCircle2,
-  AlertCircle,
   TrendingUp,
   TrendingDown,
   Info,
   CalendarOff,
-  Clock,
-  Sparkles,
   Loader2,
   CalendarCheck,
-  ChevronRight,
   ShieldAlert,
+  Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import {
   Dialog,
@@ -33,7 +32,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/src/lib/api';
-import { format, addMonths } from 'date-fns';
+import { format, addMonths, parseISO } from 'date-fns';
+import {
+  expandEventDates,
+  getEssentialHolidaysForYear,
+  getUnimportedEssentialHolidays,
+  isDateInEventRange,
+  type EssentialHoliday,
+} from '@/lib/holidays';
 
 export interface CalendarEventItem {
   id: string;
@@ -149,7 +155,77 @@ export function CalendarPlanner() {
   const [isProjecting, setIsProjecting] = useState(false);
   const [projectionError, setProjectionError] = useState<string | null>(null);
 
+  // Interactive Calendar State
+  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => new Date());
+  const [isImportingHolidays, setIsImportingHolidays] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+
   const activeSubjects = serverSubjects.filter((s) => !s.isArchived);
+
+  const displayedYear = calendarMonth.getFullYear();
+  const selectedDateStr = format(selectedDate, 'yyyy-MM-dd');
+
+  const essentialHolidaysForYear = useMemo(
+    () => getEssentialHolidaysForYear(displayedYear),
+    [displayedYear]
+  );
+
+  const unimportedEssentialHolidays = useMemo(
+    () => getUnimportedEssentialHolidays(displayedYear, calendarEvents),
+    [displayedYear, calendarEvents]
+  );
+
+  const calendarModifiers = useMemo(() => {
+    const declaredHoliday: Date[] = [];
+    const noClassDay: Date[] = [];
+    const classCancellation: Date[] = [];
+
+    for (const ev of calendarEvents) {
+      const dates = expandEventDates(ev.eventDate, ev.endDate).map((d) => parseISO(d));
+      if (ev.eventType === 'holiday') {
+        declaredHoliday.push(...dates);
+      } else if (ev.eventType === 'no_class_day') {
+        noClassDay.push(...dates);
+      } else if (ev.eventType === 'class_cancellation') {
+        classCancellation.push(...dates);
+      }
+    }
+
+    const essentialHoliday = unimportedEssentialHolidays.map((h) => parseISO(h.date));
+
+    return {
+      declaredHoliday,
+      noClassDay,
+      classCancellation,
+      essentialHoliday,
+    };
+  }, [calendarEvents, unimportedEssentialHolidays]);
+
+  const eventsOnSelectedDate = useMemo(
+    () => calendarEvents.filter((ev) => isDateInEventRange(selectedDateStr, ev)),
+    [calendarEvents, selectedDateStr]
+  );
+
+  const essentialHolidayOnSelectedDate = useMemo(
+    () => essentialHolidaysForYear.find((h) => h.date === selectedDateStr) || null,
+    [essentialHolidaysForYear, selectedDateStr]
+  );
+
+  const isSelectedDateSuppressed = useMemo(
+    () =>
+      eventsOnSelectedDate.some(
+        (ev) => ev.eventType === 'holiday' || ev.eventType === 'no_class_day'
+      ),
+    [eventsOnSelectedDate]
+  );
+
+  const classesOnSelectedDate = useMemo(() => {
+    const dayIdx = selectedDate.getDay();
+    return timetable
+      .filter((entry) => (entry.dayOfWeek ?? entry.day) === dayIdx)
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [timetable, selectedDate]);
 
   // Fetch Calendar Events
   const fetchCalendarEvents = useCallback(async () => {
@@ -223,15 +299,73 @@ export function CalendarPlanner() {
     }
   };
 
-  const resetEventForm = () => {
+  const resetEventForm = (prefillDate?: string) => {
     setEventName('');
     setEventType('holiday');
-    setEventDate(format(new Date(), 'yyyy-MM-dd'));
+    setEventDate(prefillDate || format(new Date(), 'yyyy-MM-dd'));
     setEndDate('');
     setTargetSubjectId('');
     setPeriodNumber('');
     setEventNotes('');
     setEventError(null);
+  };
+
+  const openAddEventModal = (prefillDate?: string) => {
+    resetEventForm(prefillDate);
+    setIsEventModalOpen(true);
+  };
+
+  const handleImportEssentialHolidays = async () => {
+    if (!activeSemesterId || unimportedEssentialHolidays.length === 0) return;
+    setIsImportingHolidays(true);
+    setImportMessage(null);
+    try {
+      await Promise.all(
+        unimportedEssentialHolidays.map((h) =>
+          api.post('/api/calendar/events', {
+            semesterId: activeSemesterId,
+            name: h.name,
+            eventType: 'holiday',
+            eventDate: h.date,
+            endDate: null,
+            notes: h.notes,
+          })
+        )
+      );
+      setImportMessage(
+        `Added ${unimportedEssentialHolidays.length} essential ${
+          unimportedEssentialHolidays.length === 1 ? 'holiday' : 'holidays'
+        } for ${displayedYear}.`
+      );
+      await fetchCalendarEvents();
+      await fetchPlannerOverview();
+    } catch (err: any) {
+      setImportMessage(err.message || 'Failed to import essential holidays');
+    } finally {
+      setIsImportingHolidays(false);
+    }
+  };
+
+  const handleQuickMarkHoliday = async (holiday: EssentialHoliday) => {
+    if (!activeSemesterId) return;
+    setIsImportingHolidays(true);
+    setImportMessage(null);
+    try {
+      await api.post('/api/calendar/events', {
+        semesterId: activeSemesterId,
+        name: holiday.name,
+        eventType: 'holiday',
+        eventDate: holiday.date,
+        endDate: null,
+        notes: holiday.notes,
+      });
+      await fetchCalendarEvents();
+      await fetchPlannerOverview();
+    } catch (err: any) {
+      setImportMessage(err.message || 'Failed to mark holiday');
+    } finally {
+      setIsImportingHolidays(false);
+    }
   };
 
   // Handle Event Deletion
@@ -311,16 +445,15 @@ export function CalendarPlanner() {
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              Holidays & Events ({calendarEvents.length})
+              Calendar & Holidays ({calendarEvents.length})
             </button>
           </div>
 
           <Button
             size="sm"
-            onClick={() => {
-              resetEventForm();
-              setIsEventModalOpen(true);
-            }}
+            onClick={() =>
+              openAddEventModal(activeSubTab === 'calendar' ? selectedDateStr : undefined)
+            }
             className="gap-1.5 text-xs"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -689,7 +822,258 @@ export function CalendarPlanner() {
 
       {/* SUB-VIEW 3: ACADEMIC CALENDAR & HOLIDAYS MANAGEMENT */}
       {activeSubTab === 'calendar' && (
-        <div className="space-y-4">
+        <div className="space-y-6">
+          {/* Interactive Calendar + Day Inspector */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Month Calendar */}
+            <Card className="lg:col-span-7">
+              <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
+                <div>
+                  <CardTitle className="text-lg">Academic Calendar</CardTitle>
+                  <CardDescription>
+                    Essential holidays and declared events are highlighted. Click any date to inspect or add an event.
+                  </CardDescription>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleImportEssentialHolidays}
+                  disabled={
+                    isImportingHolidays ||
+                    unimportedEssentialHolidays.length === 0 ||
+                    !activeSemesterId
+                  }
+                  className="gap-1.5 text-xs shrink-0"
+                >
+                  {isImportingHolidays ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-rose-500" />
+                  )}
+                  {unimportedEssentialHolidays.length > 0
+                    ? `Import ${unimportedEssentialHolidays.length} Essential (${displayedYear})`
+                    : `Essential Holidays Added (${displayedYear})`}
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {importMessage && (
+                  <div className="p-2.5 rounded-lg border bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <CalendarCheck className="w-4 h-4 shrink-0" />
+                      {importMessage}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setImportMessage(null)}
+                      className="text-[11px] underline hover:no-underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex justify-center">
+                  <Calendar
+                    mode="single"
+                    selected={selectedDate}
+                    onSelect={(date) => date && setSelectedDate(date)}
+                    month={calendarMonth}
+                    onMonthChange={setCalendarMonth}
+                    modifiers={calendarModifiers}
+                    modifiersClassNames={{
+                      declaredHoliday:
+                        'bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold ring-1 ring-blue-500/40 rounded-md',
+                      noClassDay:
+                        'bg-purple-500/15 text-purple-700 dark:text-purple-300 font-semibold ring-1 ring-purple-500/40 rounded-md',
+                      classCancellation:
+                        'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold ring-1 ring-amber-500/40 rounded-md',
+                      essentialHoliday:
+                        'bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold ring-1 ring-dashed ring-rose-500/50 rounded-md',
+                    }}
+                    className="w-full max-w-md [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(11)] border rounded-lg p-3"
+                  />
+                </div>
+
+                {/* Calendar Legend */}
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-[11px] text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded bg-blue-500/20 ring-1 ring-blue-500/50 inline-block" />
+                    Declared Holiday
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded bg-rose-500/15 ring-1 ring-dashed ring-rose-500/60 inline-block" />
+                    Essential Holiday
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded bg-purple-500/20 ring-1 ring-purple-500/50 inline-block" />
+                    No-Class Day
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded bg-amber-500/20 ring-1 ring-amber-500/50 inline-block" />
+                    Cancellation
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Selected Date Inspector */}
+            <Card className="lg:col-span-5">
+              <CardHeader className="pb-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-base">
+                      {format(selectedDate, 'EEEE, MMM d, yyyy')}
+                    </CardTitle>
+                    <CardDescription className="text-xs mt-0.5">
+                      Events, holidays, and timetable slots for this date
+                    </CardDescription>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openAddEventModal(selectedDateStr)}
+                    className="gap-1 text-xs h-8 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4 text-xs">
+                {/* Essential Holiday Suggestion */}
+                {essentialHolidayOnSelectedDate && (
+                  <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span className="font-semibold text-sm text-rose-900 dark:text-rose-200">
+                          {essentialHolidayOnSelectedDate.name}
+                        </span>
+                      </div>
+                      <Badge variant="outline" className="text-[10px] capitalize border-rose-300 text-rose-700 dark:text-rose-300">
+                        {essentialHolidayOnSelectedDate.category} Holiday
+                      </Badge>
+                    </div>
+                    <p className="text-muted-foreground">{essentialHolidayOnSelectedDate.notes}</p>
+                    {!isSelectedDateSuppressed ? (
+                      <Button
+                        size="sm"
+                        onClick={() => handleQuickMarkHoliday(essentialHolidayOnSelectedDate)}
+                        disabled={isImportingHolidays || !activeSemesterId}
+                        className="w-full h-8 text-xs gap-1.5"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5" />
+                        Mark as Semester Holiday
+                      </Button>
+                    ) : (
+                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Active in semester calendar (classes suppressed)
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Declared Events on Date */}
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Declared Events ({eventsOnSelectedDate.length})
+                  </p>
+                  {eventsOnSelectedDate.length === 0 ? (
+                    <p className="text-muted-foreground py-2">
+                      No declared events on this date.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {eventsOnSelectedDate.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="p-2.5 rounded-lg border bg-muted/30 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-foreground">{ev.name}</span>
+                              <Badge variant="outline" className="text-[10px] capitalize">
+                                {ev.eventType.replace('_', ' ')}
+                              </Badge>
+                            </div>
+                            {ev.notes && (
+                              <p className="text-[11px] text-muted-foreground mt-0.5">{ev.notes}</p>
+                            )}
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleDeleteEvent(ev.id)}
+                            className="text-muted-foreground hover:text-rose-600 h-7 w-7 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Timetable Classes on Date */}
+                <div className="space-y-2 border-t pt-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Timetable Schedule ({classesOnSelectedDate.length})
+                  </p>
+                  {isSelectedDateSuppressed ? (
+                    <div className="p-2.5 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 text-blue-900 dark:text-blue-200 flex items-start gap-2">
+                      <CalendarOff className="w-4 h-4 shrink-0 mt-0.5 text-blue-600" />
+                      <span>
+                        Classes are suppressed on this date. No expected sessions or absence penalties will be generated.
+                      </span>
+                    </div>
+                  ) : classesOnSelectedDate.length === 0 ? (
+                    <p className="text-muted-foreground py-1">
+                      No classes scheduled on {format(selectedDate, 'EEEE')}s.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {classesOnSelectedDate.map((cls) => {
+                        const isSlotCancelled = eventsOnSelectedDate.some(
+                          (ev) =>
+                            ev.eventType === 'class_cancellation' &&
+                            (!ev.subjectId || ev.subjectId === cls.subjectId) &&
+                            (!ev.periodNumber || ev.periodNumber === cls.periodNumber)
+                        );
+                        return (
+                          <div
+                            key={cls.id}
+                            className={`p-2 rounded border flex items-center justify-between ${
+                              isSlotCancelled ? 'bg-amber-50/30 opacity-75' : 'bg-background'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <BookOpen className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                              <div>
+                                <p className={`font-medium ${isSlotCancelled ? 'line-through' : ''}`}>
+                                  {cls.subjectName || 'Subject'}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground font-mono">
+                                  {cls.startTime}–{cls.endTime}
+                                  {cls.room ? ` · ${cls.room}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {isSlotCancelled && (
+                              <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-300">
+                                Cancelled
+                              </Badge>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <div>
@@ -699,7 +1083,11 @@ export function CalendarPlanner() {
                   penalties.
                 </CardDescription>
               </div>
-              <Button size="sm" onClick={() => setIsEventModalOpen(true)} className="gap-1.5 text-xs">
+              <Button
+                size="sm"
+                onClick={() => openAddEventModal(selectedDateStr)}
+                className="gap-1.5 text-xs"
+              >
                 <Plus className="w-3.5 h-3.5" />
                 Add Holiday or Cancellation
               </Button>
