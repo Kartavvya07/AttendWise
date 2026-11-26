@@ -1,30 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useAttendance } from '@/lib/useAttendance';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
-  AlertCircle,
-  CheckCircle2,
-  AlertTriangle,
   CloudUpload,
   Sparkles,
   Plus,
-  ArrowRight,
-  ShieldCheck,
   CalendarDays,
-  Flag,
-  BookOpen,
-  Archive,
   Loader2,
-  Clock,
-  MapPin,
   CalendarCheck,
-  CalendarRange,
-  Award,
-  TrendingUp,
-  TrendingDown,
-  ShieldAlert,
 } from 'lucide-react';
 import {
   BarChart,
@@ -109,8 +94,6 @@ export function Dashboard({ onNavigateTab }: DashboardProps) {
     }
   };
 
-  // Compute Risk Breakdown
-  const criticalSubjects = stats.filter((s) => s.percentage < (s.requiredThreshold || 75));
 
   // Recent 4 session logs
   const recentLogs = [...logs].sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
@@ -193,59 +176,6 @@ export function Dashboard({ onNavigateTab }: DashboardProps) {
         </div>
       </div>
 
-      {/* Quick Action Navigation Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onNavigateTab && onNavigateTab('subjects')}
-          className="justify-start gap-2 h-10 text-xs font-medium"
-        >
-          <BookOpen className="w-4 h-4 text-primary" />
-          <span>Subject Summaries</span>
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onNavigateTab && onNavigateTab('today')}
-          className="justify-start gap-2 h-10 text-xs font-medium"
-        >
-          <CalendarCheck className="w-4 h-4 text-emerald-600" />
-          <span>Mark Today's Classes</span>
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onNavigateTab && onNavigateTab('planner')}
-          className="justify-start gap-2 h-10 text-xs font-medium"
-        >
-          <CalendarRange className="w-4 h-4 text-blue-600" />
-          <span>Planner & Holidays</span>
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onNavigateTab && onNavigateTab('vault')}
-          className="justify-start gap-2 h-10 text-xs font-medium"
-        >
-          <Award className="w-4 h-4 text-purple-600" />
-          <span>Certificates Vault</span>
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onNavigateTab && onNavigateTab('timetable')}
-          className="justify-start gap-2 h-10 text-xs font-medium"
-        >
-          <Clock className="w-4 h-4 text-amber-600" />
-          <span>Weekly Timetable</span>
-        </Button>
-      </div>
-
       {/* Offline Migration Banner */}
       {hasLocalDataToMigrate && (
         <Card className="border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20">
@@ -276,32 +206,6 @@ export function Dashboard({ onNavigateTab }: DashboardProps) {
             </Button>
           </CardContent>
         </Card>
-      )}
-
-      {/* Risk Alert Banner (If Any Critical Subjects) */}
-      {criticalSubjects.length > 0 && (
-        <div className="p-4 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900 rounded-lg flex items-start justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5">
-            <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-rose-900 dark:text-rose-200 text-sm">
-                Attendance Alert: {criticalSubjects.length} {criticalSubjects.length === 1 ? 'subject' : 'subjects'}{' '}
-                below required threshold
-              </p>
-              <p className="text-rose-700 dark:text-rose-300 mt-0.5">
-                {criticalSubjects.map((s) => s.name).join(', ')} require recovery classes to reach safety.
-              </p>
-            </div>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onNavigateTab && onNavigateTab('planner')}
-            className="border-rose-300 text-rose-700 hover:bg-rose-100 text-xs shrink-0"
-          >
-            Open Planner
-          </Button>
-        </div>
       )}
 
       {/* Attendance Chart */}
