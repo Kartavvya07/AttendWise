@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dashboard } from '@/components/Dashboard';
+import { Subjects } from '@/components/Subjects';
 import { Today } from '@/components/Today';
 import { Timetable } from '@/components/Timetable';
 import { History } from '@/components/History';
@@ -15,6 +16,7 @@ import { Settings } from '@/components/Settings';
 import { AuthModal } from '@/components/AuthModal';
 import {
   LayoutDashboard,
+  BookOpen,
   CalendarCheck,
   CalendarDays,
   History as HistoryIcon,
@@ -43,9 +45,6 @@ function AppHeader() {
       <div>
         <div className="flex items-center gap-2.5">
           <h1 className="text-3xl font-bold tracking-tight">AttendWise</h1>
-          <span className="text-xs px-2 py-0.5 font-medium rounded-full bg-primary/10 text-primary border border-primary/20">
-            v1.1 Alpha
-          </span>
         </div>
         <p className="text-muted-foreground mt-1 text-sm">
           Intelligent Attendance Planner & Certificates Vault
@@ -108,41 +107,49 @@ function MainContent() {
 
         <main>
           <Tabs value={activeTab} onValueChange={(val) => setActiveTab(String(val))} className="w-full">
-            <div className="w-full overflow-x-auto pb-2 mb-6">
-              <TabsList className="inline-flex min-w-full sm:min-w-0 sm:grid sm:grid-cols-7 w-full h-auto p-1 bg-muted/60 border rounded-xl gap-1">
-                <TabsTrigger value="dashboard" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+            <div className="w-full overflow-x-auto overflow-y-hidden pb-1 mb-6">
+              <TabsList className="w-full flex md:grid md:grid-cols-8 h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
+                <TabsTrigger value="dashboard" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <LayoutDashboard className="w-4 h-4 shrink-0" />
-                  <span>Dashboard</span>
+                  <span className="truncate">Dashboard</span>
                 </TabsTrigger>
-                <TabsTrigger value="today" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+                <TabsTrigger value="subjects" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Subjects</span>
+                </TabsTrigger>
+                <TabsTrigger value="today" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <CalendarCheck className="w-4 h-4 shrink-0" />
-                  <span>Today</span>
+                  <span className="truncate">Today</span>
                 </TabsTrigger>
-                <TabsTrigger value="timetable" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+                <TabsTrigger value="timetable" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <CalendarDays className="w-4 h-4 shrink-0" />
-                  <span>Timetable</span>
+                  <span className="truncate">Timetable</span>
                 </TabsTrigger>
-                <TabsTrigger value="history" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+                <TabsTrigger value="history" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <HistoryIcon className="w-4 h-4 shrink-0" />
-                  <span>History</span>
+                  <span className="truncate">History</span>
                 </TabsTrigger>
-                <TabsTrigger value="planner" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+                <TabsTrigger value="planner" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <CalendarRange className="w-4 h-4 shrink-0" />
-                  <span>Planner</span>
+                  <span className="truncate">Planner</span>
                 </TabsTrigger>
-                <TabsTrigger value="vault" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+                <TabsTrigger value="vault" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <Award className="w-4 h-4 shrink-0" />
-                  <span>Vault</span>
+                  <span className="truncate">Vault</span>
                 </TabsTrigger>
-                <TabsTrigger value="settings" className="flex items-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg">
+                <TabsTrigger value="settings" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
                   <SettingsIcon className="w-4 h-4 shrink-0" />
-                  <span>Settings</span>
+                  <span className="truncate">Settings</span>
                 </TabsTrigger>
               </TabsList>
             </div>
 
             <TabsContent value="dashboard" className="mt-0 outline-none">
               <Dashboard onNavigateTab={setActiveTab} />
+            </TabsContent>
+
+            <TabsContent value="subjects" className="mt-0 outline-none">
+              <Subjects onNavigateTab={setActiveTab} />
             </TabsContent>
 
             <TabsContent value="today" className="mt-0 outline-none">
