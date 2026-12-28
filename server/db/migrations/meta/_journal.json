@@ -36,6 +36,41 @@
       "when": 1793523656952,
       "tag": "0004_chemical_doctor_octopus",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797289075758,
+      "tag": "0005_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798101568364,
+      "tag": "0006_certificate_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798139396156,
+      "tag": "0007_last_working_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798140918417,
+      "tag": "0008_certificate_activity_points",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798404478137,
+      "tag": "0009_semester_budget",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+export const CERTIFICATE_SCAN_LIMIT = 10;

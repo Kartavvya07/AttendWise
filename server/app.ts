@@ -10,8 +10,17 @@ import { timetableRouter } from './routes/timetable.js';
 import { calendarRouter } from './routes/calendar.js';
 import { plannerRouter } from './routes/planner.js';
 import { vaultRouter } from './routes/vault.js';
+import { onboardingRouter } from './routes/onboarding.js';
 
 export const app = express();
+
+if (process.env.VERCEL) app.set('trust proxy', 1);
+
+const allowedAppOrigins = new Set([
+  env.CLIENT_ORIGIN,
+  ...[process.env.VERCEL_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]
+    .filter(Boolean).map((host) => `https://${host}`),
+]);
 
 // Security headers
 app.use(
@@ -28,8 +37,7 @@ app.use(
       // Allow requests with no origin (e.g. mobile apps, curl, or same-origin server-side proxy)
       if (!origin) return callback(null, true);
       
-      const allowedOrigins = [env.CLIENT_ORIGIN, 'http://localhost:3000', 'http://127.0.0.1:3000'];
-      if (allowedOrigins.includes(origin) || env.NODE_ENV !== 'production') {
+      if (allowedAppOrigins.has(origin) || env.NODE_ENV !== 'production') {
         return callback(null, true);
       }
       return callback(new Error('Blocked by CORS policy'));
@@ -47,7 +55,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   const isMutation = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method);
   if (isMutation && env.NODE_ENV === 'production') {
     const origin = req.headers.origin;
-    if (origin && origin !== env.CLIENT_ORIGIN) {
+    if (origin && !allowedAppOrigins.has(origin)) {
       return res.status(403).json({ error: 'Cross-origin mutation rejected' });
     }
   }
@@ -66,6 +74,7 @@ app.use('/api/timetable', timetableRouter);
 app.use('/api/calendar', calendarRouter);
 app.use('/api/planner', plannerRouter);
 app.use('/api/vault', vaultRouter);
+app.use('/api/onboarding', onboardingRouter);
 app.use('/api', attendanceRouter);
 
 // 404 fallback for unmatched API routes

@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { useState } from 'react';
 import type React from 'react';
 import { Calendar, X, Loader2, AlertTriangle } from 'lucide-react';
@@ -59,20 +60,14 @@ export function NewSemesterModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-background border rounded-xl shadow-2xl w-full max-w-lg p-6 space-y-5">
-        <div className="flex items-center justify-between border-b pb-4">
-          <div className="flex items-center gap-2.5">
-            <Calendar className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-bold tracking-tight">Create Academic Semester</h2>
-          </div>
-          <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full w-8 h-8">
-            <X className="w-4 h-4" />
-          </Button>
-        </div>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open && !isSubmitting) onClose(); }}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Create Academic Semester</DialogTitle>
 
+        </DialogHeader>
         {error && (
-          <div className="p-3 text-xs bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-lg flex items-center gap-2">
+          <div role="alert" className="p-3 text-sm bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-lg flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -80,8 +75,8 @@ export function NewSemesterModal({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="text-xs font-medium block mb-1">College / Institution</label>
-            <input
+            <label htmlFor="NewSemester-0" className="text-xs font-medium block mb-1">College / Institution</label>
+            <input id="NewSemester-0"
               type="text"
               placeholder="e.g. National Institute of Technology"
               value={institutionName}
@@ -90,10 +85,10 @@ export function NewSemesterModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="field-grid">
             <div>
-              <label className="text-xs font-medium block mb-1">Academic Year *</label>
-              <input
+              <label htmlFor="NewSemester-1" className="text-xs font-medium block mb-1">Academic Year *</label>
+              <input id="NewSemester-1"
                 type="text"
                 required
                 placeholder="2026-2027"
@@ -103,8 +98,8 @@ export function NewSemesterModal({
               />
             </div>
             <div>
-              <label className="text-xs font-medium block mb-1">Semester Name *</label>
-              <input
+              <label htmlFor="NewSemester-2" className="text-xs font-medium block mb-1">Semester Name *</label>
+              <input id="NewSemester-2"
                 type="text"
                 required
                 placeholder="e.g. Spring 2026 / Semester 4"
@@ -115,10 +110,10 @@ export function NewSemesterModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="field-grid">
             <div>
-              <label className="text-xs font-medium block mb-1">Start Date *</label>
-              <input
+              <label htmlFor="NewSemester-3" className="text-xs font-medium block mb-1">Start Date *</label>
+              <input id="NewSemester-3"
                 type="date"
                 required
                 value={startDate}
@@ -127,8 +122,8 @@ export function NewSemesterModal({
               />
             </div>
             <div>
-              <label className="text-xs font-medium block mb-1">End Date *</label>
-              <input
+              <label htmlFor="NewSemester-4" className="text-xs font-medium block mb-1">End Date *</label>
+              <input id="NewSemester-4"
                 type="date"
                 required
                 value={endDate}
@@ -138,7 +133,7 @@ export function NewSemesterModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-4 border-t">
+          <div className="form-actions">
             <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
               Cancel
             </Button>
@@ -148,7 +143,7 @@ export function NewSemesterModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

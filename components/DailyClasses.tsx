@@ -1,8 +1,8 @@
+import { ClassMenu } from './ui/class-menu';
 import { useState, useEffect, useCallback } from 'react';
 import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
-import { Card, CardContent, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   Calendar as CalendarIcon,
   Check,
@@ -10,37 +10,16 @@ import {
   Ban,
   ChevronLeft,
   ChevronRight,
-  MapPin,
-  Clock,
-  Layers,
   CalendarOff,
-  Sparkles,
   Loader2,
-  Info,
   AlertCircle,
-  Edit2,
-  Trash2,
 } from 'lucide-react';
-import { format, addDays, subDays, isToday } from 'date-fns';
+import { parseISO, format, addDays, subDays, isToday } from 'date-fns';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
 import { api } from '@/src/lib/api';
 import { TimetableModal } from '@/components/TimetableModal';
-
-const SUBJECT_COLORS = [
-  'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30',
-  'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  'bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30',
-  'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30',
-  'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30',
-  'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
-];
-
-function getSubjectColor(name: string): string {
-  const hash = name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-  return SUBJECT_COLORS[Math.abs(hash) % SUBJECT_COLORS.length];
-}
 
 interface ExpectedSessionDto {
   timetableEntryId: string;
@@ -56,7 +35,7 @@ interface ExpectedSessionDto {
   sessionType: string;
 }
 
-export function Today() {
+export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => void; initialDate?: string}) {
   const {
     logAttendance,
     logs,
@@ -69,7 +48,7 @@ export function Today() {
     refreshData,
   } = useAttendance();
 
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState(() => initialDate && initialDate <= format(new Date(), 'yyyy-MM-dd') ? parseISO(initialDate) : new Date());
   const [expectedSessions, setExpectedSessions] = useState<ExpectedSessionDto[] | null>(null);
   const [isSuppressed, setIsSuppressed] = useState(false);
   const [suppressionReason, setSuppressionReason] = useState<string | null>(null);
@@ -82,6 +61,10 @@ export function Today() {
   const dayOfWeek = selectedDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
   const allSubjects = serverSubjects.length > 0 ? serverSubjects : subjects;
   const dateStr = format(selectedDate, 'yyyy-MM-dd');
+  const cutoff = activeSemester?.lastWorkingDay;
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const lastAllowed = cutoff && cutoff < today ? cutoff : today;
+  const ended = cutoff && dateStr > cutoff;
 
   const handleOpenEdit = (schedule: any) => {
     const matching = timetable.find((t) => t.id === schedule.id) || {
@@ -212,25 +195,26 @@ export function Today() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="panel space-y-4 sm:p-6">
       {/* Date Header Strip */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="page-header">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">
-            {isToday(selectedDate) ? "Today's Classes" : 'Classes for ' + format(selectedDate, 'EEEE')}
-          </h2>
+          <h3 className="text-lg font-semibold">
+            {isToday(selectedDate) ? "Today’s classes" : 'Classes for ' + format(selectedDate, 'EEEE')}
+          </h3>
           <p className="text-muted-foreground text-xs mt-0.5">
-            {isSuppressed
-              ? 'Schedule suppressed for holiday / no-class day'
-              : `${displayClasses.length} ${displayClasses.length === 1 ? 'class' : 'classes'} scheduled`}
+            {ended ? 'Attendance tracking has ended' : isSuppressed
+              ? suppressionReason || null
+              : displayClasses.length ? `${displayClasses.length} ${displayClasses.length === 1 ? 'class' : 'classes'} scheduled` : null}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 sm:w-auto sm:min-w-72">
           <Button
+            aria-label="Previous day"
             variant="outline"
             size="icon"
-            onClick={() => setSelectedDate(subDays(selectedDate, 1))}
+            onClick={() => setSelectedDate(ended ? parseISO(cutoff!) : subDays(selectedDate, 1))}
             className="h-8 w-8"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -242,18 +226,20 @@ export function Today() {
                 <Button
                   variant="outline"
                   className={cn(
-                    'w-[200px] justify-start text-left font-normal text-xs h-8',
+                    'w-full min-w-0 justify-center text-left font-medium text-xs min-h-11 border-slate-400',
                     !selectedDate && 'text-muted-foreground'
                   )}
                 />
               }
             >
-              <CalendarIcon className="mr-2 h-3.5 w-3.5" />
-              {selectedDate ? format(selectedDate, 'PPP') : <span>Pick a date</span>}
+              <CalendarIcon className="size-3.5" />
+              {selectedDate ? format(selectedDate, 'd MMM yyyy') : <span>Pick a date</span>}
             </PopoverTrigger>
-            <PopoverContent className="w-auto p-0" align="end">
+            <PopoverContent className="w-[min(21rem,calc(100vw-2rem))] max-h-[var(--available-height)] overflow-y-auto p-0" align="center">
               <Calendar
+                className="w-full [--cell-size:40px] [--day-min:0px]"
                 mode="single"
+                disabled={{ after: parseISO(lastAllowed) }}
                 selected={selectedDate}
                 onSelect={(date) => date && setSelectedDate(date)}
                 initialFocus
@@ -264,18 +250,20 @@ export function Today() {
           <Button
             variant="outline"
             size="icon"
+            aria-label="Next day"
+            disabled={dateStr >= lastAllowed}
             onClick={() => setSelectedDate(addDays(selectedDate, 1))}
             className="h-8 w-8"
           >
             <ChevronRight className="h-4 w-4" />
           </Button>
 
-          {!isToday(selectedDate) && (
+          {!initialDate && !isToday(selectedDate) && (
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setSelectedDate(new Date())}
-              className="text-xs h-8"
+              className="col-span-full text-xs h-8"
             >
               Today
             </Button>
@@ -284,36 +272,18 @@ export function Today() {
       </div>
 
       {/* HOLIDAY / SUPPRESSION BANNER */}
-      {isSuppressed ? (
-        <Card className="border-blue-200 dark:border-blue-900 bg-blue-50/30 dark:bg-blue-950/20">
-          <CardContent className="flex flex-col items-center justify-center p-10 text-center space-y-2">
-            <div className="w-12 h-12 rounded-full bg-blue-500/10 text-blue-600 flex items-center justify-center">
-              <CalendarOff className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg font-bold text-blue-950 dark:text-blue-100">
-              {suppressionReason || 'Academic Holiday / No-Class Day'}
-            </h3>
-            <p className="text-xs text-muted-foreground max-w-md">
-              No classes are expected on this date according to your academic calendar. Scheduled slots are suppressed
-              and will not be counted as unexcused absences.
-            </p>
-          </CardContent>
-        </Card>
+      {ended ? (
+        <p className="text-sm text-muted-foreground">The last working day was {format(parseISO(cutoff!), 'd MMM yyyy')}. You can change it in Planner.</p>
       ) : isLoadingExpected ? (
         <div className="flex flex-col items-center justify-center py-12 space-y-2">
           <Loader2 className="w-6 h-6 animate-spin text-primary" />
-          <p className="text-xs text-muted-foreground">Checking timetable and calendar suppressions...</p>
+          <p className="text-xs text-muted-foreground">Checking timetable...</p>
         </div>
-      ) : displayClasses.length === 0 ? (
-        <Card className="bg-muted/30 border-dashed">
-          <CardContent className="flex flex-col items-center justify-center p-12 text-center">
-            <div className="text-3xl mb-2">🎉</div>
-            <h3 className="text-lg font-semibold mb-1">No Classes Scheduled</h3>
-            <p className="text-muted-foreground text-xs max-w-xs">
-              No timetable lectures for {format(selectedDate, 'EEEE')}. Check your weekly timetable in the Timetable tab.
-            </p>
-          </CardContent>
-        </Card>
+      ) : isSuppressed || displayClasses.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+          <p>{isToday(selectedDate) ? 'No classes today' : 'No classes on this date'}</p>
+          <Button variant="outline" onClick={onTimetable}>View timetable</Button>
+        </div>
       ) : (
         <div className="space-y-4">
           {markingError && (
@@ -323,11 +293,8 @@ export function Today() {
             </div>
           )}
 
-          {/* Quick Action Strip */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-muted/30 p-3 rounded-lg border gap-3">
-            <span className="text-xs font-medium text-muted-foreground">
-              Quick bulk action for {format(selectedDate, 'MMM d')}:
-            </span>
+          <details>
+            <summary className="cursor-pointer py-3 font-medium text-teal-900">Mark all classes for {format(selectedDate, 'd MMM yyyy')}</summary>
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
@@ -346,74 +313,36 @@ export function Today() {
                 <X className="w-3.5 h-3.5 mr-1 text-rose-600" /> Mark All Absent
               </Button>
             </div>
-          </div>
-
-          {/* Classes Cards Grid */}
-          <div className="grid gap-3">
-            {displayClasses.map((schedule) => {
+          </details>
+          <div>
+            {[...displayClasses].sort((a,b) => Number(!!getLogForSchedule(a)) - Number(!!getLogForSchedule(b)) || a.startTime.localeCompare(b.startTime)).map((schedule) => {
               const existingLog = getLogForSchedule(schedule);
               const subj = getSubject(schedule.subjectId);
               const subjectName = schedule.subjectName || subj?.name || schedule.subjectId;
-              const subjectCode = schedule.subjectCode || (subj as any)?.code;
-              const colorClasses = getSubjectColor(subjectName);
-
               const isLab = schedule.sessionType === 'Lab' || subj?.type === 'Lab' || subjectName.toLowerCase().includes('lab');
 
               return (
-                <Card
-                  key={`${schedule.id}-${schedule.periodNumber}`}
-                  className={cn(
-                    'transition-all hover:shadow-xs border-l-4',
-                    existingLog?.status === 'Present' && 'border-l-emerald-500 bg-emerald-500/5',
-                    existingLog?.status === 'Absent' && 'border-l-rose-500 bg-rose-500/5',
-                    existingLog?.status === 'Cancelled' && 'border-l-gray-400 bg-gray-500/5',
-                    !existingLog && 'border-l-primary/60'
-                  )}
-                >
-                  <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2.5 flex-wrap text-xs">
-                        <span className="text-sm sm:text-base font-bold tracking-tight text-foreground flex items-center gap-1.5 bg-muted/80 px-2.5 py-1 rounded-md">
-                          <Clock className="w-4 h-4 text-primary shrink-0" />
-                          {schedule.startTime} - {schedule.endTime}
-                        </span>
-                        {isLab && (
-                          <span className="px-2 py-0.5 rounded-sm font-semibold border text-xs bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30">
-                            Lab
-                          </span>
-                        )}
-                        {existingLog && (
-                          <Badge variant="outline" className="text-[10px] capitalize">
-                            Status: {existingLog.status}
-                          </Badge>
-                        )}
-                      </div>
-
-                      <div className="flex items-baseline gap-2">
-                        <CardTitle className="text-base font-bold">{subjectName}</CardTitle>
-                        {subjectCode && (
-                          <span className="text-xs font-mono text-muted-foreground font-medium">
-                            ({subjectCode})
-                          </span>
-                        )}
-                      </div>
-
-                      {schedule.room && (
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <MapPin className="w-3.5 h-3.5 shrink-0" />
-                          <span>{schedule.room}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <details key={dateStr + schedule.id + schedule.periodNumber} className="group/day border-t">
+                  <summary className="flex min-h-14 cursor-pointer items-center gap-3 py-3">
+                    <span className="text-sm tabular-nums text-muted-foreground">{schedule.startTime.slice(0,5)}</span>
+                    <span className="min-w-0 flex-1 wrap-anywhere font-medium">{subjectName}{isLab && ' · Lab'}</span>
+                    <span className={cn('text-xs font-medium', existingLog?.status === 'Absent' ? 'text-rose-800' : 'text-teal-900')}>
+                      {existingLog?.status || 'Mark'}
+                    </span>
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 group-open/day:rotate-180">
+                      <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.7" />
+                    </svg>
+                  </summary>
+                  <div className="space-y-2 pb-3">
+                    <p className="text-xs text-muted-foreground">{schedule.startTime} – {schedule.endTime}{schedule.room && ' · ' + schedule.room}</p>
+                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center [&>button:last-child]:justify-self-end">
                       <Button
                         size="sm"
-                        variant={existingLog?.status === 'Present' ? 'default' : 'outline'}
+                        aria-pressed={existingLog?.status === 'Present'} variant={existingLog?.status === 'Present' ? 'default' : 'outline'}
                         className={cn(
                           'text-xs gap-1.5',
                           existingLog?.status === 'Present' &&
-                            'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                            'bg-emerald-800 hover:bg-emerald-900 text-white border-emerald-600'
                         )}
                         onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, 'Present')}
                       >
@@ -422,11 +351,11 @@ export function Today() {
                       </Button>
                       <Button
                         size="sm"
-                        variant={existingLog?.status === 'Absent' ? 'default' : 'outline'}
+                        aria-pressed={existingLog?.status === 'Absent'} variant={existingLog?.status === 'Absent' ? 'default' : 'outline'}
                         className={cn(
                           'text-xs gap-1.5',
                           existingLog?.status === 'Absent' &&
-                            'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
+                            'bg-rose-800 hover:bg-rose-900 text-white border-rose-600'
                         )}
                         onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, 'Absent')}
                       >
@@ -435,7 +364,7 @@ export function Today() {
                       </Button>
                       <Button
                         size="sm"
-                        variant={existingLog?.status === 'Cancelled' ? 'default' : 'outline'}
+                        aria-pressed={existingLog?.status === 'Cancelled'} variant={existingLog?.status === 'Cancelled' ? 'default' : 'outline'}
                         className={cn(
                           'text-xs gap-1.5',
                           existingLog?.status === 'Cancelled' &&
@@ -444,37 +373,13 @@ export function Today() {
                         onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, 'Cancelled')}
                       >
                         <Ban className="w-3.5 h-3.5" />
-                        Did Not Happen
+                        Cancelled
                       </Button>
 
-                      <div className="flex items-center gap-1 border-l pl-2 ml-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleOpenEdit(schedule)}
-                          className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
-                          title="Edit class schedule"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={deletingId === schedule.id ? 'destructive' : 'ghost'}
-                          onClick={() => handleDelete(schedule.id)}
-                          className={cn(
-                            'h-8 text-xs',
-                            deletingId === schedule.id
-                              ? 'px-2'
-                              : 'w-8 p-0 text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40'
-                          )}
-                          title={deletingId === schedule.id ? 'Click again to confirm delete' : 'Delete class'}
-                        >
-                          {deletingId === schedule.id ? 'Confirm?' : <Trash2 className="w-3.5 h-3.5" />}
-                        </Button>
-                      </div>
+                      <ClassMenu name={subjectName} confirming={deletingId === schedule.id} edit={() => handleOpenEdit(schedule)} remove={() => handleDelete(schedule.id)} />
                     </div>
-                  </CardContent>
-                </Card>
+                  </div>
+                </details>
               );
             })}
           </div>

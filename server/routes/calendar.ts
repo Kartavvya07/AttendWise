@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { eq, and, asc, desc } from 'drizzle-orm';
+import { eq, and, asc, desc, getTableColumns, or, isNull, lte } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { calendarEvents, semesters, timetableEntries, subjects } from '../db/schema/index.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -54,9 +54,10 @@ calendarRouter.get('/events', async (req: Request, res: Response) => {
     }
 
     const events = await db
-      .select()
+      .select(getTableColumns(calendarEvents))
       .from(calendarEvents)
-      .where(and(...conditions))
+      .innerJoin(semesters, eq(semesters.id, calendarEvents.semesterId))
+      .where(and(...conditions, or(isNull(semesters.lastWorkingDay), lte(calendarEvents.eventDate, semesters.lastWorkingDay))))
       .orderBy(asc(calendarEvents.eventDate));
 
     return res.status(200).json({ events });
@@ -86,13 +87,17 @@ calendarRouter.post('/events', async (req: Request, res: Response) => {
   try {
     // 1. Verify semester belongs to user
     const [semester] = await db
-      .select({ id: semesters.id })
+      .select({ id: semesters.id, cutoff: semesters.lastWorkingDay })
       .from(semesters)
       .where(and(eq(semesters.id, data.semesterId), eq(semesters.userId, userId)))
       .limit(1);
 
     if (!semester) {
       return res.status(404).json({ error: 'Semester not found or access denied' });
+    }
+
+    if (semester.cutoff && (data.endDate || data.eventDate) > semester.cutoff) {
+      return res.status(400).json({ error: 'Events cannot extend past the last working day.' });
     }
 
     // 2. If timetableEntryId is provided, verify it belongs to user & semester
@@ -189,6 +194,13 @@ calendarRouter.put('/events/:id', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Calendar event not found' });
     }
 
+    const [term] = await db.select({ cutoff: semesters.lastWorkingDay }).from(semesters)
+      .where(eq(semesters.id, existing.semesterId));
+    const start = updates.eventDate ?? existing.eventDate;
+    const end = updates.endDate === undefined ? existing.endDate : updates.endDate;
+    if ((end && end < start) || (term?.cutoff && (end || start) > term.cutoff)) {
+      return res.status(400).json({ error: 'Check the event dates and last working day.' });
+    }
     const [updated] = await db
       .update(calendarEvents)
       .set({

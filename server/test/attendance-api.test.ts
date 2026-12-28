@@ -327,8 +327,8 @@ describe('Attendance API Ledger, Corrections & Authorization', () => {
       .send({
         institutionName: 'State Tech',
         academicYear: '2026-2027',
-        name: 'Spring 2027',
-        startDate: '2027-01-10',
+        name: 'Winter 2026',
+        startDate: '2026-12-01',
         endDate: '2027-05-20',
         status: 'active',
       });
@@ -349,13 +349,17 @@ describe('Attendance API Ledger, Corrections & Authorization', () => {
     expect(algoRes.status).toBe(201);
     const algoId = algoRes.body.subject.id;
 
+    const future = await request(app).post('/api/sessions').set('Cookie', cookie1)
+      .send({ subjectId: algoId, sessionDate: '2999-01-01', outcome: 'attended' });
+    expect(future.status).toBe(400);
+
     // Record session in Semester 2
     await request(app)
       .post('/api/sessions')
       .set('Cookie', cookie1)
       .send({
         subjectId: algoId,
-        sessionDate: '2027-02-01',
+        sessionDate: '2026-12-10',
         periodNumber: 2,
         status: 'conducted',
         outcome: 'attended',
@@ -383,5 +387,38 @@ describe('Attendance API Ledger, Corrections & Authorization', () => {
     if (sem2Record.subjectCode) {
       expect(sem2Record.subjectCode).not.toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     }
+  });
+
+  it('tracks through the last working day inclusively and restores hidden sessions when cleared', async () => {
+    const term = await request(app).post('/api/semesters').set('Cookie', cookie1)
+      .send({ name: 'Winter', academicYear: '2026-2027', startDate: '2026-11-01', endDate: '2027-02-01' });
+    const semesterId = term.body.semester.id;
+    const subject = await request(app).post('/api/subjects').set('Cookie', cookie1)
+      .send({ semesterId, name: 'Design', requiredThreshold: 75, unitWeight: 2, type: 'Lab' });
+    const subjectId = subject.body.subject.id;
+    const setDay = (lastWorkingDay: string | null, cookie = cookie1) => request(app)
+      .patch('/api/semesters/' + semesterId).set('Cookie', cookie).send({ lastWorkingDay });
+    const record = (sessionDate: string, outcome: string) => request(app).post('/api/sessions')
+      .set('Cookie', cookie1).send({ subjectId, sessionDate, outcome });
+    const summary = async () => (await request(app).get('/api/subjects/' + subjectId + '/stats')
+      .set('Cookie', cookie1)).body.summary;
+    await record('2026-12-11', 'absent').expect(201);
+    await setDay('2026-12-10', cookie2).expect(404);
+    await setDay('2026-10-31').expect(400);
+    await setDay('2026-12-10').expect(200);
+    await record('2026-12-10', 'attended').expect(201);
+    await record('2026-12-11', 'attended').expect(400);
+    expect(await summary()).toMatchObject({ attendedUnits: 2, conductedUnits: 2 });
+    const planner = await request(app).get('/api/planner/overview').set('Cookie', cookie1).query({ semesterId });
+    expect(planner.body.subjects[0].classCounts).toEqual({ attended: 1, total: 1 });
+    const events = await request(app).get('/api/calendar/expected-sessions').set('Cookie', cookie1)
+      .query({ semesterId, date: '2026-12-11' });
+    expect(events.body).toMatchObject({ expectedSessions: [], suppressionType: 'semester_ended' });
+    const history = await request(app).get('/api/sessions').set('Cookie', cookie1).query({ subjectId });
+    expect(history.body.sessions).toHaveLength(1);
+    await request(app).post('/api/calendar/events').set('Cookie', cookie1)
+      .send({semesterId, eventType: 'holiday', eventDate: '2026-12-11', name: 'Break'}).expect(400);
+    await setDay(null).expect(200);
+    expect(await summary()).toMatchObject({ attendedUnits: 2, conductedUnits: 4 });
   });
 });

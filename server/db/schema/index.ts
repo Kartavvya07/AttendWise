@@ -6,10 +6,12 @@ import {
   timestamp,
   date,
   integer,
+  jsonb,
   boolean,
   numeric,
   unique,
   index,
+  customType,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
@@ -18,6 +20,7 @@ export const users = pgTable('users', {
   displayName: varchar('display_name', { length: 100 }).notNull(),
   email: varchar('email', { length: 255 }).notNull().unique(),
   passwordHash: text('password_hash').notNull(),
+  onboardingPending: boolean('onboarding_pending').default(false).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -52,6 +55,8 @@ export const semesters = pgTable(
     name: varchar('name', { length: 100 }).notNull(), // e.g., "Semester 4"
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
+    lastWorkingDay: date('last_working_day'),
+    nextCheckpoint: date('next_checkpoint'),
     status: varchar('status', { length: 20 }).default('active').notNull(), // 'active', 'upcoming', 'archived'
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -77,6 +82,8 @@ export const subjects = pgTable(
     requiredThreshold: numeric('required_threshold', { precision: 5, scale: 2 }).default('75.00').notNull(),
     personalTarget: numeric('personal_target', { precision: 5, scale: 2 }), // optional safety target >= requiredThreshold
     unitWeight: integer('unit_weight').default(1).notNull(), // 1 for standard 1-period class, 2 for 2-period lab
+    expectedClasses: integer('expected_classes'),
+    checkpointEstimate: jsonb('checkpoint_estimate').$type<{ date: string; total: number }>(),
     instructor: varchar('100'),
     room: varchar('50'),
     isArchived: boolean('is_archived').default(false).notNull(),
@@ -354,6 +361,7 @@ export const certificates = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     eventName: varchar('event_name', { length: 200 }).notNull(),
+    activityPoints: numeric('activity_points', { precision: 10, scale: 2 }),
     organizer: varchar('organizer', { length: 200 }),
     recipientName: varchar('recipient_name', { length: 100 }),
     issueDate: date('issue_date'),
@@ -375,6 +383,13 @@ export const certificates = pgTable(
     index('idx_certificates_user_id').on(table.userId),
   ]
 );
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+export const certificateDocuments = pgTable('certificate_documents', {
+  certificateId: uuid('certificate_id').primaryKey().references(() => certificates.id, { onDelete: 'cascade' }),
+  content: bytea('content').notNull(),
+});
 
 export const attendanceClaims = pgTable(
   'attendance_claims',

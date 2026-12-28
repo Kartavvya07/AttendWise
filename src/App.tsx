@@ -1,18 +1,13 @@
+import { ProfileIcon } from '@/components/ui/profile-icon';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Dashboard } from '@/components/Dashboard';
-import { Subjects } from '@/components/Subjects';
-import { Today } from '@/components/Today';
-import { Timetable } from '@/components/Timetable';
-import { CalendarPlanner } from '@/components/CalendarPlanner';
-import { CertificationVault } from '@/components/CertificationVault';
-import { Settings } from '@/components/Settings';
-import { AuthModal } from '@/components/AuthModal';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Landing } from '@/components/Landing';
+import { ThemeToggle } from '@/components/ThemeToggle';
+import { Menu } from '@base-ui/react/menu';
 import {
   LayoutDashboard,
   BookOpen,
@@ -20,152 +15,270 @@ import {
   CalendarDays,
   CalendarRange,
   Award,
-  Settings as SettingsIcon,
-  LogOut,
+  Ellipsis,
   LogIn,
 } from 'lucide-react';
-import { AttendanceProvider } from '@/lib/useAttendance';
+import { AttendanceProvider, useAttendance, type ServerSemester } from '@/lib/useAttendance';
 import { AuthProvider, useAuth } from '@/src/context/AuthContext';
 import { Button } from '@/components/ui/button';
+import { api } from '@/src/lib/api';
 
-function AppHeader() {
+const Dashboard = lazy(() => import('@/components/Dashboard').then((module) => ({ default: module.Dashboard })));
+const Subjects = lazy(() => import('@/components/Subjects').then((module) => ({ default: module.Subjects })));
+const Timetable = lazy(() => import('@/components/Timetable').then((module) => ({ default: module.Timetable })));
+const CalendarPlanner = lazy(() => import('@/components/CalendarPlanner').then((module) => ({ default: module.CalendarPlanner })));
+const CertificationVault = lazy(() => import('@/components/CertificationVault').then((module) => ({ default: module.CertificationVault })));
+const Settings = lazy(() => import('@/components/Settings').then((module) => ({ default: module.Settings })));
+const AuthModal = lazy(() => import('@/components/AuthModal').then((module) => ({ default: module.AuthModal })));
+const Onboarding = lazy(() => import('@/components/Onboarding').then((module) => ({ default: module.Onboarding })));
+
+type OnboardingStatus = { pending: boolean; semester: ServerSemester | null; extractionAvailable: boolean };
+
+function AppHeader({ openAuth, settings, dashboard }: { dashboard: boolean; settings?: () => void; openAuth: (mode: 'login' | 'register') => void }) {
   const { user, isLoading, logout } = useAuth();
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-
-  const openAuth = (mode: 'login' | 'register') => {
-    setAuthMode(mode);
-    setAuthModalOpen(true);
-  };
 
   return (
-    <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-6">
-      <div>
-        <div className="flex items-center gap-2.5">
-          <h1 className="text-3xl font-bold tracking-tight">AttendWise</h1>
+    <header className="flex flex-wrap items-center justify-between gap-2 sm:pb-1">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
+          <div className="flex size-8 sm:size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <CalendarCheck className="h-5 w-5" strokeWidth={2.5} />
+          </div>
+          <h1 className="text-lg min-[360px]:text-xl sm:text-2xl font-extrabold tracking-tight">AttendWise</h1>
         </div>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Intelligent Attendance Planner & Certificates Vault
-        </p>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 max-w-full items-center gap-2">
+        <ThemeToggle />
         {isLoading ? (
           <div className="h-9 w-24 bg-muted animate-pulse rounded-lg" />
         ) : user ? (
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 text-sm bg-muted/50 px-3 py-1.5 rounded-lg border">
-              <div className="w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-xs">
-                {user.displayName.charAt(0).toUpperCase()}
-              </div>
-              <div className="flex flex-col">
-                <span className="font-medium text-xs leading-none">{user.displayName}</span>
-                <span className="text-[10px] text-muted-foreground leading-tight mt-0.5">{user.email}</span>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={logout}
-              className="text-xs text-muted-foreground hover:text-red-600 gap-1.5"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Log out</span>
-            </Button>
-          </div>
+          <Menu.Root>
+            <Menu.Trigger aria-label="Account menu" className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-teal-950 hover:bg-teal-100 focus-visible:ring-2">
+              <ProfileIcon />
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner className="z-50" align="end" sideOffset={8}>
+                <Menu.Popup className="w-60 max-w-[var(--available-width)] rounded-xl border bg-card p-2 text-sm shadow-lg">
+                  <div className="wrap-anywhere border-b p-3"><strong>{user.displayName}</strong><p className="text-muted-foreground">{user.email}</p></div>
+                  {settings && <Menu.Item className="menu-option" onClick={settings}>Settings</Menu.Item>}
+                  <Menu.Item className="menu-option" onClick={logout}>Sign out</Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         ) : (
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => openAuth('login')} className="gap-1.5 text-xs">
-              <LogIn className="w-3.5 h-3.5" />
+            <Button variant="outline" size="sm" onClick={() => openAuth('login')} className="h-11 gap-1.5 px-2 text-xs sm:px-3 sm:h-8">
+              <LogIn className="hidden sm:block w-3.5 h-3.5" />
               Sign In
             </Button>
-            <Button size="sm" onClick={() => openAuth('register')} className="text-xs">
+            {!dashboard && <Button variant="outline" size="sm" onClick={() => openAuth('register')} className="h-11 px-2 text-xs sm:px-3 sm:h-8">
               Sign Up
-            </Button>
+            </Button>}
           </div>
         )}
       </div>
-
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        defaultMode={authMode}
-      />
     </header>
+  );
+}
+
+const pages = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'subjects', label: 'Subjects', icon: BookOpen },
+  { id: 'timetable', label: 'Timetable', icon: CalendarDays },
+  { id: 'planner', label: 'Planner', icon: CalendarRange },
+  { id: 'vault', label: 'Certificates', icon: Award },
+];
+const more = { id: 'more', label: 'More', icon: Ellipsis };
+const navItem = 'flex min-h-12 min-w-14 grow flex-col items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold lg:flex-row lg:gap-1.5 lg:text-sm';
+const navButton = navItem + ' cursor-pointer text-muted-foreground hover:bg-muted focus-visible:outline-2 aria-[current=page]:bg-secondary aria-[current=page]:text-teal-950 aria-[current=page]:shadow-[inset_0_-2px_#176d66]';
+
+function MainNavigation({ active, navigate }: { active: string; navigate: (id: string) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  const measure = useRef<HTMLDivElement>(null);
+  const [count, setCount] = useState(0);
+
+  useLayoutEffect(() => {
+    const bar = row.current!;
+    const sample = measure.current!;
+    // Measure the actual labels so font loading, zoom and rotation all update the menu.
+    const fit = () => {
+      const widths = Array.from(sample.children, (item: Element) => item.getBoundingClientRect().width);
+      const moreWidth = widths.pop()!;
+      const gap = parseFloat(getComputedStyle(bar).columnGap);
+      const available = bar.getBoundingClientRect().width;
+      let total = widths.reduce((sum, width) => sum + width, gap * (widths.length - 1));
+      if (total > available) {
+        total += moreWidth + gap;
+        while (widths.length && total > available) total -= widths.pop()! + gap;
+      }
+      setCount(widths.length);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(bar);
+    for (const item of sample.children) observer.observe(item);
+    return () => observer.disconnect();
+  }, []);
+
+  const overflow = pages.slice(count);
+  const current = overflow.find(page => page.id === active);
+  return (
+    <nav aria-label="Main navigation" className="mb-4 sm:mb-8">
+      <div className="relative rounded-xl border border-slate-400 bg-card p-1.5">
+        <div aria-hidden="true" className="invisible absolute inset-0 overflow-hidden">
+          <div ref={measure} className="flex w-max">
+            {[...pages, more].map(({ id, label, icon: Icon }) => (
+              <span key={id} className={navItem}><Icon className="size-5" />{label}</span>
+            ))}
+          </div>
+        </div>
+        <div ref={row} className="flex gap-1">
+          {pages.slice(0, count).map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" className={navButton} aria-current={active === id ? 'page' : undefined} onClick={() => navigate(id)}>
+              <Icon className="size-5" />{label}
+            </button>
+          ))}
+          {overflow.length > 0 && (
+            <Menu.Root>
+              <Menu.Trigger className={navButton} aria-current={current ? 'page' : undefined}>
+                <Ellipsis className="size-5" />More
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner align="end" sideOffset={8} className="z-50">
+                  <Menu.Popup className="max-h-[var(--available-height)] w-48 max-w-[var(--available-width)] overflow-y-auto rounded-xl border bg-card p-1.5 text-card-foreground shadow-lg outline-none">
+                    {overflow.map(({ id, label, icon: Icon }) => (
+                      <Menu.Item key={id} onClick={() => navigate(id)} aria-current={active === id ? 'page' : undefined}
+                        className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-3 text-sm font-medium outline-none data-highlighted:bg-muted aria-[current=page]:bg-secondary aria-[current=page]:text-teal-950 aria-[current=page]:shadow-[inset_0_-2px_#176d66]">
+                        <Icon className="size-5" />{label}
+                      </Menu.Item>
+                    ))}
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
+        </div>
+      </div>
+    </nav>
   );
 }
 
 function MainContent() {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const { user, isLoading, sessionExpired } = useAuth();
+  const [demo, setDemo] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
+  const { refreshData, setSelectedSubjectId } = useAttendance();
+  const userId = user?.id;
+  const [setup, setSetup] = useState<{ userId: string; status?: OnboardingStatus; error?: boolean }>();
+  const [setupAttempt, setSetupAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!userId) {
+      setSetup(undefined);
+      setActiveTab(tab => tab === 'settings' ? 'dashboard' : tab);
+      return;
+    }
+    let current = true;
+    api.get<OnboardingStatus>('/api/onboarding').then(
+      (status) => { if (current) setSetup({ userId, status }); },
+      () => { if (current) setSetup({ userId, error: true }); },
+    );
+    return () => { current = false; };
+  }, [userId, setupAttempt]);
+
+  useEffect(() => {
+    if (sessionExpired) setAuthMode('login');
+  }, [sessionExpired]);
+
+  const authDialog = authMode && (
+    <AuthModal isOpen onClose={() => setAuthMode(null)} defaultMode={authMode} />
+  );
+
+  if (isLoading) return <p className="mx-auto max-w-6xl px-5 py-6 text-sm text-muted-foreground" role="status">Opening AttendWise...</p>;
+
+  if (!user && !demo) {
+    return (
+      <>
+        <Landing openAuth={setAuthMode} openDemo={() => {
+          setActiveTab('dashboard');
+          setDemo(true);
+          window.scrollTo(0, 0);
+        }} />
+        <Suspense fallback={null}>{authDialog}</Suspense>
+      </>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col items-center p-4 sm:p-8">
-      <div className="w-full max-w-5xl space-y-8">
-        <AppHeader />
+    <div className="app-shell min-h-dvh bg-background text-foreground [--app-gutter:--spacing(4)] sm:[--app-gutter:--spacing(8)]">
+      <div className="mx-auto w-full min-w-0 max-w-6xl space-y-3 sm:space-y-5">
+        <AppHeader dashboard={activeTab === 'dashboard'} openAuth={setAuthMode} settings={setup?.status && !setup.status.pending ? () => setActiveTab('settings') : undefined} />
+        <Suspense fallback={null}>{authDialog}</Suspense>
+        {!user && <Button variant="ghost" size="sm" onClick={() => setDemo(false)}>Back to home</Button>}
 
         <main>
-          <Tabs value={activeTab} onValueChange={(val) => setActiveTab(String(val))} className="w-full">
-            <div className="w-full overflow-x-auto overflow-y-hidden pb-1 mb-6">
-              <TabsList className="w-full flex md:grid md:grid-cols-7 h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
-                <TabsTrigger value="dashboard" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <LayoutDashboard className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Dashboard</span>
-                </TabsTrigger>
-                <TabsTrigger value="subjects" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <BookOpen className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Subjects</span>
-                </TabsTrigger>
-                <TabsTrigger value="today" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <CalendarCheck className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Today</span>
-                </TabsTrigger>
-                <TabsTrigger value="timetable" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <CalendarDays className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Timetable</span>
-                </TabsTrigger>
-                <TabsTrigger value="planner" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <CalendarRange className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Planner</span>
-                </TabsTrigger>
-                <TabsTrigger value="vault" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <Award className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Vault</span>
-                </TabsTrigger>
-                <TabsTrigger value="settings" className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs sm:text-sm font-medium rounded-lg">
-                  <SettingsIcon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Settings</span>
-                </TabsTrigger>
-              </TabsList>
-            </div>
+          <Suspense fallback={<p className="status-block" role="status">Loading...</p>}>
+          {userId && (setup?.userId !== userId || setup.error) ? (
+            setup?.userId === userId && setup.error ? (
+              <div className="status-block">
+                <p role="alert">Couldn’t check your semester setup.</p>
+                <Button onClick={() => { setSetup(undefined); setSetupAttempt((attempt) => attempt + 1); }}>Try again</Button>
+              </div>
+            ) : <p className="status-block" role="status">Checking your semester setup…</p>
+          ) : userId && setup?.status?.pending ? (
+            <Onboarding semester={setup.status.semester} extractionAvailable={setup.status.extractionAvailable}
+              onDone={async (semesterId) => {
+                await refreshData(semesterId);
+                setActiveTab('dashboard');
+                setSetup((current) => current?.userId === userId && current.status
+                  ? { userId, status: { ...current.status, pending: false } }
+                  : current);
+              }} />
+          ) : (
+          <>
+            <MainNavigation active={activeTab} navigate={id => {
+              setSelectedSubjectId(null);
+              setActiveTab(id);
+            }} />
 
-            <TabsContent value="dashboard" className="mt-0 outline-none">
-              <Dashboard onNavigateTab={setActiveTab} />
-            </TabsContent>
+            {activeTab === 'dashboard' && <div className="text-sm">
+              <Dashboard openAuth={setAuthMode} onNavigateTab={setActiveTab} />
+            </div>}
 
-            <TabsContent value="subjects" className="mt-0 outline-none">
+            {activeTab === 'subjects' && <div className="text-sm">
               <Subjects onNavigateTab={setActiveTab} />
-            </TabsContent>
+            </div>}
 
-            <TabsContent value="today" className="mt-0 outline-none">
-              <Today />
-            </TabsContent>
+            {activeTab === 'timetable' && <div className="text-sm">
+              <Timetable onSubjects={() => setActiveTab('subjects')} />
+            </div>}
 
-            <TabsContent value="timetable" className="mt-0 outline-none">
-              <Timetable />
-            </TabsContent>
-
-            <TabsContent value="planner" className="mt-0 outline-none">
+            {activeTab === 'planner' && <div className="text-sm">
               <CalendarPlanner />
-            </TabsContent>
+            </div>}
 
-            <TabsContent value="vault" className="mt-0 outline-none">
-              <CertificationVault />
-            </TabsContent>
+            {activeTab === 'vault' && <div className="text-sm">
+              {user ? (
+                <CertificationVault key={user.id} />
+              ) : !isLoading && (
+                <div className="status-block">
+                  <h2 className="page-heading">Certificates</h2>
+                  <p>{sessionExpired ? 'Your session expired. Sign in to return to your certificates.' : 'Sign in to manage certificates and track granted attendance.'}</p>
+                  <Button onClick={() => setAuthMode('login')}>Sign in</Button>
+                </div>
+              )}
+            </div>}
 
-            <TabsContent value="settings" className="mt-0 outline-none">
+            {user && activeTab === 'settings' && <div className="text-sm">
+              <h2 className="mb-4 page-heading">Settings</h2>
               <Settings />
-            </TabsContent>
-          </Tabs>
+            </div>}
+          </>
+          )}
+          </Suspense>
         </main>
       </div>
     </div>

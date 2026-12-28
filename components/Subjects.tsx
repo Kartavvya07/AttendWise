@@ -1,19 +1,13 @@
+import type React from 'react';
+import { api } from '@/src/lib/api';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
+import { Input } from './ui/input';
+import { SubjectLine, level, levels, type Level } from './ui/attendance';
 import { useState } from 'react';
 import { useAttendance } from '@/lib/useAttendance';
 import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  BookOpen,
-  Plus,
-  ArrowRight,
-  Loader2,
-  CalendarDays,
-  CheckCircle2,
-  AlertTriangle,
-  AlertCircle,
-  Filter,
-} from 'lucide-react';
+import { BookOpen, Plus } from 'lucide-react';
 import { SubjectDetail } from './SubjectDetail';
 import { NewSubjectModal } from './NewSubjectModal';
 
@@ -26,17 +20,38 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
     getSubjectStats,
     isLoading,
     semesters,
-    activeSemester,
     activeSemesterId,
     activeSemesterName,
     selectedSubjectId,
     setSelectedSubjectId,
     refreshData,
-    serverSubjects,
   } = useAttendance();
 
   const [showSubjectModal, setShowSubjectModal] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'safe' | 'warning' | 'critical'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | Level>('all');
+
+  const [requirement, setRequirement] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  async function applyRequirement(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeSemesterId || !requirement || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await api.patch<{count: number}>('/api/subjects/requirement', {
+        semesterId: activeSemesterId, requiredThreshold: Number(requirement),
+      });
+      await refreshData(activeSemesterId);
+      setStatusFilter('all');
+      setMessage('Required attendance set to ' + Number(requirement) + '% for ' + result.count + (result.count === 1 ? ' subject.' : ' subjects.'));
+      setRequirement(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update subjects. Please retry.');
+    } finally { setSaving(false); }
+  }
 
   // If a specific subject is opened, render the drill-down view
   if (selectedSubjectId) {
@@ -51,213 +66,79 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
 
   // Distinct initial loading state
   if (isLoading && semesters.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-24 space-y-3">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <p className="text-sm text-muted-foreground">Loading your subjects...</p>
-      </div>
-    );
+    return <div role="status" className="status-block">Loading your subjects…</div>;
   }
 
   const stats = getSubjectStats();
 
-  const safeCount = stats.filter((s) => s.status === 'safe').length;
-  const warningCount = stats.filter((s) => s.status === 'warning').length;
-  const criticalCount = stats.filter((s) => s.status === 'critical').length;
-
-  const filteredStats = stats.filter((s) => {
-    if (statusFilter === 'all') return true;
-    return s.status === statusFilter;
-  });
-
+  const filteredStats = stats.filter(s => statusFilter === 'all' || level(s) === statusFilter);
   return (
-    <div className="space-y-6 animate-in fade-in duration-150">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h2 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-primary" />
-              Subject Attendance Summaries
-            </h2>
-            {activeSemesterName && (
-              <Badge variant="outline" className="text-xs">
-                {activeSemesterName}
-              </Badge>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {activeSemesterId && (
-            <Button
-              size="sm"
-              onClick={() => setShowSubjectModal(true)}
-              className="text-xs gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Subject
-            </Button>
-          )}
-        </div>
+    <div className="space-y-6">
+      <div className="page-header">
+        <h2 className="sr-only">Subjects</h2>
+        {activeSemesterId && stats.length > 0 && <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => {
+            setError('');
+            setMessage('');
+            setRequirement(stats.every(s => s.requiredThreshold === stats[0].requiredThreshold) ? String(stats[0].requiredThreshold) : '');
+          }}>Set % for all</Button>
+          <Button onClick={() => setShowSubjectModal(true)}><Plus />Add Subject</Button>
+        </div>}
       </div>
-
-      {/* Filter Tabs / Counters */}
+      {message && <p role="status" className="text-sm text-teal-900">{message}</p>}
+      <Dialog open={requirement !== null} onOpenChange={open => { if (!open && !saving) setRequirement(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Set required attendance</DialogTitle>
+            <DialogDescription>This replaces the requirement for all {stats.length} active subjects in {activeSemesterName}, including those hidden by filters.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={applyRequirement}>
+            <label className="block space-y-1 text-sm font-medium"><span>Required attendance (%)</span>
+              <Input type="number" min="1" max="100" step="0.01" required placeholder="e.g. 85" value={requirement ?? ''}
+                disabled={saving} onChange={event => setRequirement(event.target.value)} />
+            </label>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <div className="form-actions">
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setRequirement(null)}>Cancel</Button>
+              <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Apply to all'}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
       {stats.length > 0 && (
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-medium text-muted-foreground flex items-center gap-1 mr-1">
-            <Filter className="w-3 h-3" /> Filter:
-          </span>
-          <Button
-            variant={statusFilter === 'all' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter('all')}
-            className="h-7 text-xs px-2.5"
-          >
-            All ({stats.length})
-          </Button>
-          <Button
-            variant={statusFilter === 'safe' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter('safe')}
-            className={`h-7 text-xs px-2.5 ${
-              statusFilter !== 'safe' ? 'text-emerald-700 dark:text-emerald-400 border-emerald-200' : ''
-            }`}
-          >
-            <CheckCircle2 className="w-3 h-3 mr-1" /> Safe ({safeCount})
-          </Button>
-          <Button
-            variant={statusFilter === 'warning' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter('warning')}
-            className={`h-7 text-xs px-2.5 ${
-              statusFilter !== 'warning' ? 'text-amber-700 dark:text-amber-400 border-amber-200' : ''
-            }`}
-          >
-            <AlertTriangle className="w-3 h-3 mr-1" /> Warning ({warningCount})
-          </Button>
-          {criticalCount > 0 && (
-            <Button
-              variant={statusFilter === 'critical' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setStatusFilter('critical')}
-              className={`h-7 text-xs px-2.5 ${
-                statusFilter !== 'critical' ? 'text-rose-700 dark:text-rose-400 border-rose-200' : ''
-              }`}
-            >
-              <AlertCircle className="w-3 h-3 mr-1" /> Critical ({criticalCount})
-            </Button>
-          )}
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter subjects">
+          {(['all', ...Object.keys(levels)] as ('all' | Level)[]).map(key => {
+            const count = key === 'all' ? stats.length : stats.filter(s => level(s) === key).length;
+            return count > 0 && <button key={key} className="filter" aria-pressed={key === statusFilter} onClick={() => setStatusFilter(key)}>
+              {key === 'all' ? 'All' : levels[key].label} ({count})
+            </button>;
+          })}
         </div>
       )}
 
       {/* Subjects Grid */}
       {stats.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="flex flex-col items-center justify-center p-12 text-center">
-            <BookOpen className="w-10 h-10 text-muted-foreground mb-3" />
-            <h4 className="font-semibold text-base mb-1">
-              No Subjects in {activeSemesterName || 'this semester'}
-            </h4>
-            <p className="text-xs text-muted-foreground max-w-sm mb-4">
-              Add your first subject to this semester to begin tracking attendance and configuring baselines.
-            </p>
-            {activeSemesterId && (
-              <Button size="sm" onClick={() => setShowSubjectModal(true)} className="gap-1.5 text-xs">
-                <Plus className="w-3.5 h-3.5" /> Add Subject to {activeSemesterName}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <div className="status-block">
+          <BookOpen className="size-7" />
+          <h3>No subjects in {activeSemesterName || 'this semester'}</h3>
+          <p>{activeSemesterId ? 'Add a subject to start tracking your attendance.' : 'Set up your semester first to start tracking attendance.'}</p>
+          {activeSemesterId ? <Button onClick={() => setShowSubjectModal(true)}><Plus />Add Subject</Button>
+            : <Button onClick={() => onNavigateTab?.('dashboard')}>Go to setup</Button>}
+        </div>
       ) : filteredStats.length === 0 ? (
-        <Card className="border-dashed">
+        <Card className="border-solid">
           <CardContent className="flex flex-col items-center justify-center p-8 text-center text-xs text-muted-foreground">
-            No subjects match the selected filter.
+            No subjects match the selected filter. <Button variant="ghost" onClick={() => setStatusFilter('all')}>Show all</Button>
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredStats.map((subject) => {
-            const req = subject.requiredThreshold || 75;
-            const target = subject.personalTarget || req;
-            const meetsReq = subject.percentage >= req;
-            const meetsSafety = subject.percentage >= target;
-            const serverSub = serverSubjects.find((s) => s.id === subject.id);
-            const isLab = serverSub?.type === 'Lab' || (subject as any).type === 'Lab' || subject.name.toLowerCase().includes('lab');
-
-            return (
-              <Card
-                key={subject.id}
-                onClick={() => setSelectedSubjectId(subject.id)}
-                className="cursor-pointer transition-all hover:shadow-md hover:border-primary/50 group relative overflow-hidden"
-              >
-                <div
-                  className="h-1.5 w-full absolute top-0 left-0"
-                  style={{ backgroundColor: subject.color || '#3b82f6' }}
-                />
-
-                <CardContent className="p-5 pt-6 space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <h4 className="font-bold text-base text-foreground truncate group-hover:text-primary transition-colors">
-                        {subject.name}
-                      </h4>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                        {subject.code && <span className="font-mono">{subject.code}</span>}
-                        {isLab && (
-                          <span className="font-semibold px-1.5 py-0.5 rounded-sm bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-[10px]">
-                            Lab
-                          </span>
-                        )}
-                        {subject.personalTarget && (
-                          <span className="text-emerald-600 font-medium">Goal: {subject.personalTarget}%</span>
-                        )}
-                      </div>
-                    </div>
-
-                    <ArrowRight className="w-4 h-4 text-muted-foreground/50 group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0 mt-1" />
-                  </div>
-
-                  <div className="flex items-baseline justify-between">
-                    <div>
-                      <div
-                        className={`text-3xl font-black tracking-tight ${
-                          meetsSafety
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : meetsReq
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {subject.percentage.toFixed(1)}%
-                      </div>
-                      {!subject.isPercentageOnly && (
-                        <div className="text-xs text-muted-foreground mt-0.5">
-                          {subject.attended} / {subject.total} classes attended
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t text-xs flex items-center justify-between text-muted-foreground">
-                    <span className="truncate">
-                      {subject.canMiss > 0 ? (
-                        <span className="text-emerald-600 font-medium">
-                          Can miss: {subject.canMiss} {subject.canMiss === 1 ? 'class' : 'classes'}
-                        </span>
-                      ) : subject.needed !== null && subject.needed > 0 ? (
-                        <span className="text-rose-600 font-medium">
-                          Need: {subject.needed} to reach {target}%
-                        </span>
-                      ) : (
-                        <span>On track</span>
-                      )}
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
+        <div className="grid gap-3 md:grid-cols-2">
+          {filteredStats.map(subject => (
+            <button key={subject.id} className="panel flex items-center interactive-card focus-visible:outline-2 focus-visible:outline-teal-700"
+              onClick={() => setSelectedSubjectId(subject.id)}>
+              <SubjectLine name={subject.name} percentage={subject.percentage} status={level(subject)} />
+            </button>
+          ))}
         </div>
       )}
 

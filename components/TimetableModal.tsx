@@ -269,7 +269,7 @@ export function TimetableModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl font-semibold">
             <Clock className="w-5 h-5 text-primary" />
@@ -283,7 +283,7 @@ export function TimetableModal({
         </DialogHeader>
 
         {errorMessage && (
-          <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-400 border border-red-200 dark:border-red-900 text-xs">
+          <div role="alert" className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-400 border border-red-200 dark:border-red-900 text-xs">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="flex-1 font-medium">{errorMessage}</div>
           </div>
@@ -307,10 +307,10 @@ export function TimetableModal({
                 <button
                   type="button"
                   key={d.value}
-                  onClick={() => setDayOfWeek(d.value)}
-                  className={`py-2 px-1 text-xs font-medium rounded-md border transition-all text-center ${
+                  aria-pressed={dayOfWeek === d.value} onClick={() => setDayOfWeek(d.value)}
+                  className={`min-h-11 px-0.5 text-xs font-medium rounded-md border transition-all text-center ${
                     dayOfWeek === d.value
-                      ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                      ? 'bg-secondary text-teal-950 border-teal-700'
                       : 'bg-background hover:bg-muted text-muted-foreground hover:text-foreground border-border'
                   }`}
                 >
@@ -339,7 +339,7 @@ export function TimetableModal({
               ) : (
                 availableSubjects.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} {(s as any).code ? `(${(s as any).code})` : ''} — {s.type}
+                    {s.name} — {s.type}
                   </option>
                 ))
               )}
@@ -348,7 +348,7 @@ export function TimetableModal({
 
           {/* Time Inputs & Duration Helpers */}
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="field-grid">
               <div className="space-y-1">
                 <label htmlFor="tt-start-time" className="text-xs font-semibold">
                   Start Time
@@ -358,7 +358,7 @@ export function TimetableModal({
                   type="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="font-mono text-sm"
+                  className="tabular-nums text-sm"
                   required
                 />
               </div>
@@ -372,15 +372,15 @@ export function TimetableModal({
                   type="time"
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
-                  className="font-mono text-sm"
+                  className="tabular-nums text-sm"
                   required
                 />
               </div>
             </div>
 
             {/* Quick duration presets */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-muted-foreground mr-1">Quick Duration:</span>
+            <div className="flex flex-wrap items-center gap-1.5 [&>button]:min-h-10">
+              <span className="text-xs text-muted-foreground mr-1">Quick Duration:</span>
               {[
                 { label: '+45m', mins: 45 },
                 { label: '+50m', mins: 50 },
@@ -392,7 +392,7 @@ export function TimetableModal({
                   key={preset.label}
                   type="button"
                   onClick={() => applyDuration(preset.mins)}
-                  className="px-2 py-0.5 text-[11px] font-medium rounded-sm bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground border border-border/60 transition-colors"
+                  className="px-2 py-0.5 text-xs font-medium rounded-sm bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground border border-border/60 transition-colors"
                 >
                   {preset.label}
                 </button>
@@ -401,7 +401,7 @@ export function TimetableModal({
           </div>
 
           {/* Session Type & Period Slot */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="field-grid">
             <div className="space-y-1.5">
               <label htmlFor="tt-session-type" className="text-xs font-semibold flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5" />
@@ -467,7 +467,7 @@ export function TimetableModal({
             />
           </div>
 
-          <DialogFooter className="pt-2 sm:justify-between items-center gap-2">
+          <DialogFooter className="sm:justify-between sm:items-center">
             {isEditing ? (
               <Button
                 type="button"
@@ -484,8 +484,8 @@ export function TimetableModal({
               <div />
             )}
 
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={isSubmitting}>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
                 Cancel
               </Button>
               <Button

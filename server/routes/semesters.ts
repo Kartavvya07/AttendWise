@@ -4,6 +4,7 @@ import { eq, and, desc } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { semesters } from '../db/schema/index.js';
 import { requireAuth } from '../middleware/auth.js';
+import { attendanceToday } from '../../lib/attendanceDate.js';
 
 export const semestersRouter = Router();
 
@@ -96,6 +97,8 @@ semestersRouter.patch('/:id', async (req: Request, res: Response) => {
     name: z.string().trim().min(1).max(100).optional(),
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    lastWorkingDay: z.iso.date().nullable().optional(),
+    nextCheckpoint: z.iso.date().nullable().optional(),
     status: z.enum(['active', 'upcoming', 'archived']).optional(),
   });
 
@@ -119,6 +122,16 @@ semestersRouter.patch('/:id', async (req: Request, res: Response) => {
 
     if (!existing) {
       return res.status(404).json({ error: 'Semester not found' });
+    }
+
+    const cutoff = data.lastWorkingDay === undefined ? existing.lastWorkingDay : data.lastWorkingDay;
+    if (data.nextCheckpoint && (data.nextCheckpoint < attendanceToday() ||
+      data.nextCheckpoint < (data.startDate ?? existing.startDate) ||
+      data.nextCheckpoint > (cutoff ?? data.endDate ?? existing.endDate))) {
+      return res.status(400).json({ error: 'Choose a current or future checkpoint within the teaching term.' });
+    }
+    if (cutoff && cutoff < (data.startDate ?? existing.startDate)) {
+      return res.status(400).json({ error: 'The last working day must be on or after the semester starts.' });
     }
 
     // If activating this semester, archive any other active semesters

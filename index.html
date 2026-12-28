@@ -2,8 +2,30 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>My Google AI Studio App</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f4e9" />
+    <script>
+      (() => {
+        const system = matchMedia('(prefers-color-scheme: dark)');
+        const apply = () => {
+          let theme;
+          try { theme = localStorage.getItem('attendwise-theme'); } catch {}
+          document.documentElement.classList.toggle('dark', theme === 'dark' || (theme !== 'light' && system.matches));
+        };
+        apply();
+        system.addEventListener('change', apply);
+        window.addEventListener('storage', (event) => {
+          if (event.key === 'attendwise-theme' || event.key === null) apply();
+        });
+        const updateChrome = () => document.querySelector('meta[name="theme-color"]').setAttribute(
+          'content', document.documentElement.classList.contains('dark') ? '#141b1f' : '#f6f4e9'
+        );
+        updateChrome();
+        new MutationObserver(updateChrome).observe(document.documentElement, { attributeFilter: ['class'] });
+      })();
+    </script>
+    <meta name="description" content="Plan your class attendance, track subject progress, and keep certificates organized with AttendWise." />
+    <title>AttendWise — Attendance Planner</title>
   </head>
   <body>
     <div id="root"></div>

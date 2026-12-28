@@ -1,17 +1,13 @@
+import { subjectInitials } from '@/lib/subjectInitials';
+import { ClassMenu } from './ui/class-menu';
 import { useState } from 'react';
 import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
-import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TimetableModal } from '@/components/TimetableModal';
 import {
   CalendarDays,
   Plus,
-  Clock,
-  MapPin,
-  Edit2,
-  Trash2,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
 
 const DAYS = [
   { value: 1, name: 'Monday', short: 'Mon' },
@@ -20,10 +16,17 @@ const DAYS = [
   { value: 4, name: 'Thursday', short: 'Thu' },
   { value: 5, name: 'Friday', short: 'Fri' },
   { value: 6, name: 'Saturday', short: 'Sat' },
-  { value: 0, name: 'Sunday', short: 'Sun' },
 ];
 
-export function Timetable() {
+const timeToMinutes = (value: string) => {
+  const [clock, meridiem] = value.trim().split(/\s+/);
+  let [hours, minutes] = clock.split(':').map(Number);
+  if (meridiem?.toLowerCase() === 'pm' && hours < 12) hours += 12;
+  if (meridiem?.toLowerCase() === 'am' && hours === 12) hours = 0;
+  return hours * 60 + minutes;
+};
+
+export function Timetable({ onSubjects }: { onSubjects: () => void }) {
   const {
     timetable,
     subjects,
@@ -81,23 +84,38 @@ export function Timetable() {
   });
 
   const totalClassesCount = timetable.length;
+  const timePoints = Array.from(
+    new Set<string>(timetable.flatMap((entry) => [entry.startTime, entry.endTime]))
+  ).sort((a, b) => timeToMinutes(a) - timeToMinutes(b));
+  const timeSlots = timePoints.slice(0, -1).map((start, index) => ({
+    start,
+    end: timePoints[index + 1],
+  }));
+  const breakSlots = new Set(
+    timeSlots.flatMap((slot, index) => {
+      const duration = timeToMinutes(slot.end) - timeToMinutes(slot.start);
+      const hasClass = timetable.some(
+        (entry) => timeToMinutes(entry.startTime) <= timeToMinutes(slot.start)
+          && timeToMinutes(entry.endTime) >= timeToMinutes(slot.end)
+      );
+      return duration >= 20 && !hasClass ? [index] : [];
+    })
+  );
+  const breakRanges: Array<{ start: number; span: number }> = [];
+  [...breakSlots].sort((a, b) => a - b).forEach((slotIndex) => {
+    const previous = breakRanges[breakRanges.length - 1];
+    if (previous && previous.start + previous.span === slotIndex) previous.span += 1;
+    else breakRanges.push({ start: slotIndex, span: 1 });
+  });
+  const gridColumns = ['88px', ...timeSlots.map((_, i) => breakSlots.has(i) ? '52px' : 'minmax(90px, 1fr)')].join(' ');
 
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-2xl font-bold tracking-tight">Weekly Timetable</h2>
-          </div>
-          {activeSemesterName && (
-            <p className="text-muted-foreground text-sm mt-0.5">
-              Schedule for <span className="font-medium text-foreground">{activeSemesterName}</span>
-            </p>
-          )}
-        </div>
+      <div className="page-header">
+        <h2 className="sr-only">Weekly timetable</h2>
 
-        <div className="flex items-center gap-2">
+        {totalClassesCount > 0 && <div className="flex items-center gap-2">
           <Button
             size="sm"
             onClick={() => handleOpenAdd(1)}
@@ -107,145 +125,126 @@ export function Timetable() {
             <Plus className="w-4 h-4" />
             <span>Add Class</span>
           </Button>
-        </div>
+        </div>}
       </div>
 
       {/* Timetable Empty State */}
       {totalClassesCount === 0 && !isLoading ? (
-        <Card className="border-dashed bg-muted/20">
-          <CardContent className="flex flex-col items-center justify-center py-16 text-center px-4">
-            <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-3">
-              <CalendarDays className="w-6 h-6" />
-            </div>
-            <CardTitle className="text-lg font-semibold mb-1">No Schedule Defined Yet</CardTitle>
-            <p className="text-muted-foreground text-sm max-w-sm mb-5">
-              Build your weekly timetable so AttendWise can accurately show today's scheduled classes and track
-              attendance seamlessly.
-            </p>
-            <Button onClick={() => handleOpenAdd(1)} className="gap-2">
-              <Plus className="w-4 h-4" />
-              Add First Class Slot
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="status-block">
+          <CalendarDays className="size-7" />
+          <h3>Set up your timetable</h3>
+          <p>{allSubjects.length ? 'Add recurring classes to see your daily schedule.' : 'Add your subjects before scheduling classes.'}</p>
+          {allSubjects.length ? <Button onClick={() => handleOpenAdd(1)}><Plus />Add Class</Button>
+            : <Button onClick={onSubjects}>View subjects</Button>}
+        </div>
       ) : (
-        /* ======================== WEEKLY GRID VIEW ======================== */
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 items-start">
-          {classesByDay.map((dayGroup) => (
-            <div key={dayGroup.value} className="flex flex-col space-y-2.5">
-              {/* Day Header */}
-              <div className="flex items-center justify-between px-2.5 py-2 bg-muted/40 rounded-lg border border-border/50">
-                <span className="font-semibold text-xs text-foreground tracking-tight">
-                  {dayGroup.name}
-                </span>
+        <>
+        <div className="space-y-4 lg:hidden">
+          {classesByDay.filter((day) => day.classes.length > 0).map((day) => (
+            <section key={day.value} className="overflow-hidden rounded-xl border bg-card" aria-labelledby={`timetable-day-${day.value}`}>
+              <h3 id={`timetable-day-${day.value}`} className="border-b bg-muted px-3 py-2 text-sm font-semibold">{day.name}</h3>
+              <ul className="divide-y">
+                {day.classes.map((entry) => {
+                  const subject = getSubject(entry.subjectId);
+                  const name = entry.subjectName || subject?.name || entry.subjectId;
+                  const isDeleting = deletingId === entry.id;
+                  return (
+                    <li key={entry.id} className="flex min-w-0 items-center gap-2 px-3 py-2.5">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                        <div className="min-w-0 wrap-anywhere">
+                          <p title={name} aria-label={name} className="font-medium leading-tight">{subjectInitials(name, entry.sessionType || subject?.type)}</p>
+                          {entry.room && <p className="mt-1 text-xs text-muted-foreground">{entry.room}</p>}
+                        </div>
+                        <p className="text-sm tabular-nums text-muted-foreground">{entry.startTime} – {entry.endTime}</p>
+                      </div>
+                      <ClassMenu name={name} confirming={isDeleting} edit={() => handleOpenEdit(entry)} remove={() => handleDelete(entry.id)} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
+        {/* Weekly grid */}
+        <div className="hidden overflow-x-auto rounded-xl border bg-card lg:block">
+          <div className="min-w-[760px]">
+            <div className="grid gap-px bg-border" style={{ gridTemplateColumns: gridColumns, gridAutoRows: 'minmax(82px, auto)' }}>
+              <div className="sticky left-0 z-20 flex items-center bg-muted px-2.5 py-2.5 text-xs font-semibold text-foreground">
+                Day
               </div>
+              {timeSlots.map((slot) => (
+                <div key={`${slot.start}-${slot.end}`} className="flex items-center justify-center bg-muted px-1.5 py-2.5 text-center tabular-nums text-xs leading-tight font-semibold text-foreground">
+                  <span>{slot.start}<br />{slot.end}</span>
+                </div>
+              ))}
+              {breakRanges.map(({ start, span }) => (
+                <div
+                  key={`break-${start}`}
+                  style={{ gridRow: `2 / span ${classesByDay.length}`, gridColumn: `${start + 2} / span ${span}`, writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+                  className="z-[1] flex items-center justify-center bg-muted py-3 text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground"
+                >
+                  Break
+                </div>
+              ))}
 
-              {/* Day Slot Cards */}
-              <div className="space-y-2">
-                {dayGroup.classes.length === 0 ? (
-                  <div
-                    onClick={() => handleOpenAdd(dayGroup.value)}
-                    className="h-20 rounded-lg border border-dashed border-border/60 hover:border-primary/40 hover:bg-primary/5 flex flex-col items-center justify-center text-muted-foreground/60 hover:text-primary transition-colors cursor-pointer group"
-                    title={`Add class on ${dayGroup.name}`}
-                  >
-                    <Plus className="w-4 h-4 opacity-50 group-hover:opacity-100 transition-opacity" />
-                    <span className="text-[10px] mt-0.5">Free</span>
+              {classesByDay.map((dayGroup, dayIndex) => {
+                const row = dayIndex + 2;
+                const placedClasses = dayGroup.classes.map((entry) => {
+                  const startIndex = timePoints.indexOf(entry.startTime);
+                  const endIndex = timePoints.indexOf(entry.endTime);
+                  return { entry, startIndex, span: Math.max(1, endIndex - startIndex) };
+                }).filter(({ startIndex }) => startIndex >= 0);
+                const occupiedSlots = new Set<number>();
+                placedClasses.forEach(({ startIndex, span }) => {
+                  for (let slotIndex = startIndex; slotIndex < startIndex + span; slotIndex += 1) {
+                    occupiedSlots.add(slotIndex);
+                  }
+                });
+
+                return (
+                  <div key={dayGroup.value} className="contents">
+                  <div style={{ gridRow: row, gridColumn: 1 }} className="sticky left-0 z-10 flex min-h-[82px] items-start bg-card px-2.5 py-3">
+                    <span className="text-sm font-semibold text-foreground">{dayGroup.name}</span>
                   </div>
-                ) : (
-                  dayGroup.classes.map((cls) => {
+                  {timeSlots.map((slot, slotIndex) => !breakSlots.has(slotIndex) && !occupiedSlots.has(slotIndex) && (
+                    <button
+                      key={`${dayGroup.value}-${slot.start}-${slot.end}`}
+                      type="button"
+                      style={{ gridRow: row, gridColumn: slotIndex + 2 }}
+                      onClick={() => handleOpenAdd(dayGroup.value)}
+                      aria-label={`Add class on ${dayGroup.name} at ${slot.start}`}
+                      className="min-h-[82px] bg-card text-muted-foreground/30 transition-colors hover:bg-primary/10 hover:text-foreground focus-visible:z-[2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-foreground"
+                    >
+                      <Plus className="mx-auto h-4 w-4" />
+                    </button>
+                  ))}
+                  {placedClasses.map(({ entry: cls, startIndex, span }) => {
                     const subj = getSubject(cls.subjectId);
                     const name = cls.subjectName || subj?.name || cls.subjectId;
-                    const code = cls.subjectCode || (subj as any)?.code;
+                    const displayName = subjectInitials(name, cls.sessionType || subj?.type);
                     const isDeleting = deletingId === cls.id;
-                    const isLab = cls.sessionType === 'Lab' || subj?.type === 'Lab' || name.toLowerCase().includes('(lab)') || name.toLowerCase().includes('lab');
 
                     return (
                       <div
                         key={cls.id}
-                        className={cn(
-                          'p-2.5 rounded-lg border bg-card hover:shadow-xs transition-all flex flex-col gap-1.5 relative group',
-                          isDeleting && 'border-red-500/50 bg-red-50/20 dark:bg-red-950/20'
-                        )}
+                        style={{ gridRow: row, gridColumn: `${startIndex + 2} / span ${span}` }}
+                        className="flex min-w-0 items-center bg-secondary ps-2 text-foreground [&>button]:w-8"
                       >
-                        {/* Time & Lab Badge (only if lab) */}
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-mono font-medium text-muted-foreground flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-muted-foreground/70" />
-                            {cls.startTime} - {cls.endTime}
-                          </span>
-                          {isLab && (
-                            <span className="px-1.5 py-0.2 rounded-xs text-[10px] font-semibold border bg-primary/10 text-primary border-primary/20">
-                              Lab
-                            </span>
-                          )}
+                        <div className="min-w-0 flex-1">
+                          <div title={name} aria-label={name} className="wrap-anywhere text-sm font-medium leading-tight">{displayName}</div>
+                          {cls.room && <div className="mt-1 wrap-anywhere text-xs text-muted-foreground">{cls.room}</div>}
                         </div>
-
-                        {/* Subject Name */}
-                        <div>
-                          <div className="font-semibold text-xs text-foreground leading-tight line-clamp-2">
-                            {name}
-                          </div>
-                          {code && (
-                            <div className="text-[10px] text-muted-foreground/80 font-mono mt-0.5">
-                              {code}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Room */}
-                        {cls.room && (
-                          <div className="flex items-center text-[10px] text-muted-foreground pt-0.5">
-                            <span className="flex items-center gap-1 truncate max-w-[120px]">
-                              <MapPin className="w-2.5 h-2.5 shrink-0" />
-                              <span className="truncate">{cls.room}</span>
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Action buttons (appear on hover / always accessible) */}
-                        <div className="flex items-center justify-end gap-1 pt-1 border-t border-border/40 mt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit(cls)}
-                            className="p-1 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                            title="Edit class"
-                          >
-                            <Edit2 className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(cls.id)}
-                            className={cn(
-                              'p-1 rounded-sm transition-colors',
-                              isDeleting
-                                ? 'bg-red-500 text-white font-bold text-[9px] px-1.5'
-                                : 'text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40'
-                            )}
-                            title={isDeleting ? 'Click again to confirm delete' : 'Delete class'}
-                          >
-                            {isDeleting ? 'Delete?' : <Trash2 className="w-3 h-3 text-red-500" />}
-                          </button>
-                        </div>
+                        <ClassMenu name={name} confirming={isDeleting} edit={() => handleOpenEdit(cls)} remove={() => handleDelete(cls.id)} />
                       </div>
                     );
-                  })
-                )}
-
-                {/* Quick Add at bottom of column */}
-                {dayGroup.classes.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenAdd(dayGroup.value)}
-                    className="w-full py-1 text-[11px] text-muted-foreground/70 hover:text-primary hover:bg-primary/5 rounded-md border border-dashed border-border/50 hover:border-primary/30 flex items-center justify-center gap-1 transition-colors"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add</span>
-                  </button>
-                )}
-              </div>
+                  })}
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          </div>
         </div>
+        </>
       )}
 
       {/* Timetable Add/Edit Modal */}

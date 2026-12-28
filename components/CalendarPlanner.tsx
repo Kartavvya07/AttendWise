@@ -1,6 +1,7 @@
+import { SubjectLine, level, levels, type Level } from './ui/attendance';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import type React from 'react';
-import { useAttendance } from '@/lib/useAttendance';
+import { useAttendance, type SubjectStats } from '@/lib/useAttendance';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,20 +9,11 @@ import { Input } from '@/components/ui/input';
 import { Calendar } from '@/components/ui/calendar';
 import {
   CalendarRange,
-  Calendar as CalendarIcon,
   Plus,
   Trash2,
-  AlertTriangle,
-  CheckCircle2,
-  TrendingUp,
-  TrendingDown,
-  Info,
   CalendarOff,
   Loader2,
   CalendarCheck,
-  ShieldAlert,
-  Sparkles,
-  BookOpen,
 } from 'lucide-react';
 import {
   Dialog,
@@ -32,13 +24,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/src/lib/api';
-import { format, addMonths, parseISO } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import {
   expandEventDates,
-  getEssentialHolidaysForYear,
   getUnimportedEssentialHolidays,
-  isDateInEventRange,
-  type EssentialHoliday,
 } from '@/lib/holidays';
 
 export interface CalendarEventItem {
@@ -62,6 +51,7 @@ export interface SubjectRiskAnalysis {
   subjectCode?: string | null;
   requiredThreshold: number;
   personalTarget?: number | null;
+  classCounts?: { attended: number; total: number };
   currentAttended: number;
   currentConducted: number;
   currentPercentage: number;
@@ -84,48 +74,49 @@ export interface SubjectRiskAnalysis {
   };
 }
 
-export interface PeriodProjectionResult {
-  startDate: string;
-  endDate: string;
-  totalCalendarDays: number;
-  totalHolidayDays: number;
-  subjectProjections: Array<{
-    subjectId: string;
-    subjectName: string;
-    subjectCode?: string | null;
-    requiredThreshold: number;
-    personalTarget?: number | null;
-    currentActual: {
-      attendedUnits: number;
-      conductedUnits: number;
-      percentage: number;
-    };
-    upcomingClassesCount: number;
-    scenarios: {
-      attendAll: {
-        projectedAttended: number;
-        projectedConducted: number;
-        projectedPercentage: number;
-        meetsTarget: boolean;
-        meetsRequiredThreshold: boolean;
-        meetsPersonalTarget: boolean | null;
-      };
-      missAll: {
-        projectedAttended: number;
-        projectedConducted: number;
-        projectedPercentage: number;
-        meetsTarget: boolean;
-        meetsRequiredThreshold: boolean;
-        meetsPersonalTarget: boolean | null;
-      };
-    };
-  }>;
+function RiskCard({sub, stats, status}: {sub: SubjectRiskAnalysis; stats?: SubjectStats; status: Level}) {
+  const [expanded, setExpanded] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const open = expanded || hovered || focused;
+  const unavailable = status === 'unknown' || stats?.isPercentageOnly;
+  const allowance = unavailable ? '—' : Math.floor((stats?.canMiss ?? sub.canMissWithoutDropping) / Math.max(1, stats?.unitWeight || 1));
+  return (
+    <button type="button" aria-expanded={open}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true); }}
+      onPointerLeave={event => {
+        setHovered(false);
+        if (event.pointerType === 'mouse') setExpanded(false);
+      }}
+      onFocus={event => setFocused(event.currentTarget.matches(':focus-visible'))}
+      onBlur={() => { setFocused(false); setExpanded(false); }}
+      onClick={event => {
+        if (event.detail === 0 && focused) { setFocused(false); setExpanded(false); }
+        else setExpanded(value => !value);
+      }}
+      onKeyDown={event => { if (event.key === 'Escape') { setExpanded(false); setHovered(false); setFocused(false); } }}
+      className="panel block w-full text-start interactive-card focus-visible:outline-2 focus-visible:outline-teal-700">
+      <SubjectLine name={sub.subjectName} percentage={stats?.percentage ?? sub.currentPercentage} status={status} />
+      <span className="mt-3 block text-sm">Can miss <strong>{allowance}</strong></span>
+      <span aria-hidden={!open} className={'grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-150 ' +
+        (open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
+        <span className="overflow-hidden">
+          <span className="mt-3 flex items-center justify-between gap-2 border-t pt-3 text-sm text-muted-foreground">
+            {unavailable ? (stats?.isPercentageOnly ? 'Only a percentage was reported.' : 'No classes recorded yet.') : <>
+              {!sub.classCounts && (stats?.unitWeight ?? 1) > 1 ? 'Attendance units' : 'Classes attended'}
+              <strong className="tabular-nums text-foreground">{sub.classCounts?.attended ?? stats?.attended ?? sub.currentAttended} of {sub.classCounts?.total ?? stats?.total ?? sub.currentConducted}</strong>
+            </>}
+          </span>
+        </span>
+      </span>
+    </button>
+  );
 }
 
 export function CalendarPlanner() {
-  const { activeSemesterId, activeSemester, serverSubjects, timetable } = useAttendance();
+  const { activeSemesterId, activeSemester, serverSubjects, getSubjectStats, refreshData } = useAttendance();
 
-  const [activeSubTab, setActiveSubTab] = useState<'planner' | 'calendar' | 'projections'>('planner');
+  const [activeSubTab, setActiveSubTab] = useState<'planner' | 'calendar'>('planner');
   const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
   const [plannerOverview, setPlannerOverview] = useState<{
     subjects: SubjectRiskAnalysis[];
@@ -133,6 +124,7 @@ export function CalendarPlanner() {
   } | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
+  const [plannerError, setPlannerError] = useState(false);
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
 
   // New Event Form State
@@ -146,14 +138,11 @@ export function CalendarPlanner() {
   const [eventError, setEventError] = useState<string | null>(null);
   const [isSubmittingEvent, setIsSubmittingEvent] = useState(false);
 
-  // Projection Simulator State
-  const [projStartDate, setProjStartDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [projEndDate, setProjEndDate] = useState(
-    activeSemester?.endDate || format(addMonths(new Date(), 2), 'yyyy-MM-dd')
-  );
-  const [projectionResult, setProjectionResult] = useState<PeriodProjectionResult | null>(null);
-  const [isProjecting, setIsProjecting] = useState(false);
-  const [projectionError, setProjectionError] = useState<string | null>(null);
+  const cutoff = activeSemester?.lastWorkingDay;
+  const [editingDay, setEditingDay] = useState(false);
+  const [draftDay, setDraftDay] = useState('');
+  const [savingDay, setSavingDay] = useState(false);
+  const [dayError, setDayError] = useState('');
 
   // Interactive Calendar State
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
@@ -166,14 +155,16 @@ export function CalendarPlanner() {
   const displayedYear = calendarMonth.getFullYear();
   const selectedDateStr = format(selectedDate, 'yyyy-MM-dd');
 
-  const essentialHolidaysForYear = useMemo(
-    () => getEssentialHolidaysForYear(displayedYear),
-    [displayedYear]
-  );
+  useEffect(() => {
+    if (cutoff && selectedDateStr > cutoff) {
+      setSelectedDate(parseISO(cutoff));
+      setCalendarMonth(parseISO(cutoff));
+    }
+  }, [cutoff, selectedDateStr]);
 
   const unimportedEssentialHolidays = useMemo(
-    () => getUnimportedEssentialHolidays(displayedYear, calendarEvents),
-    [displayedYear, calendarEvents]
+    () => getUnimportedEssentialHolidays(displayedYear, calendarEvents).filter(h => !cutoff || h.date <= cutoff),
+    [displayedYear, calendarEvents, cutoff]
   );
 
   const calendarModifiers = useMemo(() => {
@@ -182,7 +173,7 @@ export function CalendarPlanner() {
     const classCancellation: Date[] = [];
 
     for (const ev of calendarEvents) {
-      const dates = expandEventDates(ev.eventDate, ev.endDate).map((d) => parseISO(d));
+      const dates = expandEventDates(ev.eventDate, ev.endDate).filter(day => !cutoff || day <= cutoff).map((d) => parseISO(d));
       if (ev.eventType === 'holiday') {
         declaredHoliday.push(...dates);
       } else if (ev.eventType === 'no_class_day') {
@@ -200,32 +191,7 @@ export function CalendarPlanner() {
       classCancellation,
       essentialHoliday,
     };
-  }, [calendarEvents, unimportedEssentialHolidays]);
-
-  const eventsOnSelectedDate = useMemo(
-    () => calendarEvents.filter((ev) => isDateInEventRange(selectedDateStr, ev)),
-    [calendarEvents, selectedDateStr]
-  );
-
-  const essentialHolidayOnSelectedDate = useMemo(
-    () => essentialHolidaysForYear.find((h) => h.date === selectedDateStr) || null,
-    [essentialHolidaysForYear, selectedDateStr]
-  );
-
-  const isSelectedDateSuppressed = useMemo(
-    () =>
-      eventsOnSelectedDate.some(
-        (ev) => ev.eventType === 'holiday' || ev.eventType === 'no_class_day'
-      ),
-    [eventsOnSelectedDate]
-  );
-
-  const classesOnSelectedDate = useMemo(() => {
-    const dayIdx = selectedDate.getDay();
-    return timetable
-      .filter((entry) => (entry.dayOfWeek ?? entry.day) === dayIdx)
-      .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }, [timetable, selectedDate]);
+  }, [calendarEvents, unimportedEssentialHolidays, cutoff]);
 
   // Fetch Calendar Events
   const fetchCalendarEvents = useCallback(async () => {
@@ -238,10 +204,11 @@ export function CalendarPlanner() {
     } catch (err) {
       console.error('Error fetching calendar events:', err);
     }
-  }, [activeSemesterId]);
+  }, [activeSemesterId, cutoff]);
 
   // Fetch Planner Overview
   const fetchPlannerOverview = useCallback(async () => {
+    setPlannerError(false);
     if (!activeSemesterId) return;
     setIsLoading(true);
     try {
@@ -251,11 +218,12 @@ export function CalendarPlanner() {
       }>(`/api/planner/overview?semesterId=${activeSemesterId}`);
       setPlannerOverview(res);
     } catch (err) {
+      setPlannerError(true);
       console.error('Error fetching planner overview:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [activeSemesterId]);
+  }, [activeSemesterId, cutoff]);
 
   useEffect(() => {
     fetchCalendarEvents();
@@ -346,30 +314,9 @@ export function CalendarPlanner() {
     }
   };
 
-  const handleQuickMarkHoliday = async (holiday: EssentialHoliday) => {
-    if (!activeSemesterId) return;
-    setIsImportingHolidays(true);
-    setImportMessage(null);
-    try {
-      await api.post('/api/calendar/events', {
-        semesterId: activeSemesterId,
-        name: holiday.name,
-        eventType: 'holiday',
-        eventDate: holiday.date,
-        endDate: null,
-        notes: holiday.notes,
-      });
-      await fetchCalendarEvents();
-      await fetchPlannerOverview();
-    } catch (err: any) {
-      setImportMessage(err.message || 'Failed to mark holiday');
-    } finally {
-      setIsImportingHolidays(false);
-    }
-  };
-
   // Handle Event Deletion
   const handleDeleteEvent = async (id: string) => {
+    if (!window.confirm('Delete this calendar event? This may change expected classes.')) return;
     try {
       await api.delete(`/api/calendar/events/${id}`);
       await fetchCalendarEvents();
@@ -379,139 +326,76 @@ export function CalendarPlanner() {
     }
   };
 
-  // Run Schedule Projection
-  const handleRunProjection = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeSemesterId) return;
-    setIsProjecting(true);
-    setProjectionError(null);
-
+  async function saveDay(day: string | null) {
+    if (!activeSemesterId || savingDay) return;
+    setSavingDay(true);
+    setDayError('');
     try {
-      const res = await api.get<PeriodProjectionResult>(
-        `/api/planner/project?semesterId=${activeSemesterId}&startDate=${projStartDate}&endDate=${projEndDate}`
-      );
-      setProjectionResult(res);
-    } catch (err: any) {
-      setProjectionError(err.message || 'Failed to calculate attendance projection');
-    } finally {
-      setIsProjecting(false);
-    }
-  };
+      await api.patch('/api/semesters/' + activeSemesterId, { lastWorkingDay: day });
+      await refreshData(activeSemesterId);
+      setEditingDay(false);
+    } catch (error) {
+      setDayError(error instanceof Error ? error.message : 'Could not save the last working day.');
+    } finally { setSavingDay(false); }
+  }
 
-  const criticalCount = plannerOverview?.subjects.filter((s) => s.riskLevel === 'critical').length || 0;
-  const atRiskCount = plannerOverview?.subjects.filter((s) => s.riskLevel === 'at_risk').length || 0;
-  const safeCount = plannerOverview?.subjects.filter((s) => s.riskLevel === 'safe').length || 0;
+  const summaries = new Map<string, SubjectStats>(getSubjectStats().map(s => [s.id, s] as const));
+  const byPriority = (plannerOverview?.subjects ?? []).map(sub => {
+    const stats = summaries.get(sub.subjectId);
+    const status: Level = stats ? level(stats) : sub.riskLevel === 'critical' ? 'danger' : sub.canMissWithoutDropping < 1 ? 'warning' : 'safe';
+    return { sub, status, stats };
+  }).sort((a,b) => Object.keys(levels).indexOf(a.status) - Object.keys(levels).indexOf(b.status)
+    || a.sub.currentPercentage - b.sub.currentPercentage);
+  const groups = (Object.keys(levels) as Level[]).filter(key => key !== 'unknown' || byPriority.some(s => s.status === key));
 
   return (
     <div className="space-y-6">
-      {/* Module Navigation Sub-Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-bold tracking-tight">Academic Calendar & Planner</h2>
-            <Badge variant="outline" className="font-mono text-xs">
-              {activeSemester?.name || 'Current Term'}
-            </Badge>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-lg border bg-muted/40 p-0.5 text-xs">
-            <button
-              onClick={() => setActiveSubTab('planner')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                activeSubTab === 'planner'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Risk Overview
-            </button>
-            <button
-              onClick={() => setActiveSubTab('projections')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                activeSubTab === 'projections'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Future Projections
-            </button>
-            <button
-              onClick={() => setActiveSubTab('calendar')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                activeSubTab === 'calendar'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Calendar & Holidays ({calendarEvents.length})
-            </button>
-          </div>
-
-          <Button
-            size="sm"
-            onClick={() =>
-              openAddEventModal(activeSubTab === 'calendar' ? selectedDateStr : undefined)
-            }
-            className="gap-1.5 text-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add Event
-          </Button>
-        </div>
+      <h2 className="sr-only">Planner</h2>
+      {activeSemesterId && <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm">
+        <span>Last working day <strong className="ms-1">{cutoff ? format(parseISO(cutoff), 'd MMM yyyy') : 'Not set'}</strong></span>
+        <Button variant="outline" size="sm" onClick={() => {
+          setDraftDay(cutoff ?? '');
+          setDayError('');
+          setEditingDay(true);
+        }}>{cutoff ? 'Change date' : 'Set date'}</Button>
+      </div>}
+      <Dialog open={editingDay} onOpenChange={open => { if (!savingDay) setEditingDay(open); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Last working day</DialogTitle>
+            <DialogDescription>Attendance includes this day. Later classes and events will be hidden until you extend or clear the date.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={event => { event.preventDefault(); void saveDay(draftDay); }}>
+            <label className="block space-y-2 text-sm font-medium">
+              <span>{activeSemester?.name}</span>
+              <Input aria-label="Last working day" type="date" min={activeSemester?.startDate} required value={draftDay}
+                disabled={savingDay} onChange={event => setDraftDay(event.target.value)} />
+            </label>
+            {dayError && <p role="alert" className="text-sm text-destructive">{dayError}</p>}
+            <div className="form-actions">
+              {cutoff && <Button type="button" variant="ghost" disabled={savingDay} onClick={() => saveDay(null)}>Clear date</Button>}
+              <Button type="button" variant="outline" disabled={savingDay} onClick={() => setEditingDay(false)}>Cancel</Button>
+              <Button type="submit" disabled={savingDay || !draftDay}>{savingDay ? 'Saving…' : 'Save date'}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <div className="subnav" role="group" aria-label="Planner sections">
+        <button aria-pressed={activeSubTab === 'planner'} onClick={() => setActiveSubTab('planner')}>Risk overview</button>
+        <button aria-pressed={activeSubTab === 'calendar'} onClick={() => setActiveSubTab('calendar')}>Calendar</button>
       </div>
 
       {/* SUB-VIEW 1: RISK OVERVIEW & SAFE ABSENCE PLANNER */}
       {activeSubTab === 'planner' && (
         <div className="space-y-6">
-          {/* Summary Metric Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Card className="border-rose-200 dark:border-rose-950/60 bg-rose-50/20 dark:bg-rose-950/10">
-              <CardContent className="p-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-semibold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
-                    Critical Subjects
-                  </p>
-                  <p className="text-2xl font-bold text-rose-800 dark:text-rose-300 mt-1">{criticalCount}</p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Below required attendance threshold</p>
-                </div>
-                <div className="w-10 h-10 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center">
-                  <ShieldAlert className="w-5 h-5" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-amber-200 dark:border-amber-950/60 bg-amber-50/20 dark:bg-amber-950/10">
-              <CardContent className="p-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
-                    At Risk / Near Target
-                  </p>
-                  <p className="text-2xl font-bold text-amber-800 dark:text-amber-300 mt-1">{atRiskCount}</p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Within 5% buffer or below personal goal</p>
-                </div>
-                <div className="w-10 h-10 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-emerald-200 dark:border-emerald-950/60 bg-emerald-50/20 dark:bg-emerald-950/10">
-              <CardContent className="p-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
-                    Safe Subjects
-                  </p>
-                  <p className="text-2xl font-bold text-emerald-800 dark:text-emerald-300 mt-1">{safeCount}</p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Comfortable margin above requirement</p>
-                </div>
-                <div className="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                  <CheckCircle2 className="w-5 h-5" />
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+          {plannerOverview && <div className="grid grid-flow-col auto-cols-fr divide-x rounded-xl border bg-card py-3">
+            {groups.map(key => (
+              <div key={key} className="px-1 text-center">
+                <strong className="block text-xl tabular-nums">{byPriority.filter(item => item.status === key).length}</strong>
+                <span className="text-xs font-medium text-muted-foreground sm:text-sm">{levels[key].label}</span>
+              </div>
+            ))}
+          </div>}
 
           {/* Subject Risk Cards Grid */}
           {isLoading ? (
@@ -519,165 +403,21 @@ export function CalendarPlanner() {
               <Loader2 className="w-6 h-6 animate-spin text-primary" />
               <p className="text-xs text-muted-foreground">Evaluating attendance margins and risk thresholds...</p>
             </div>
+          ) : plannerError ? (
+            <div className="status-block" role="alert">Couldn’t load attendance data.<Button variant="outline" onClick={fetchPlannerOverview}>Try again</Button></div>
           ) : plannerOverview && plannerOverview.subjects.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {plannerOverview.subjects.map((sub) => {
-                const isCritical = sub.riskLevel === 'critical';
-                const isAtRisk = sub.riskLevel === 'at_risk';
-
-                return (
-                  <Card
-                    key={sub.subjectId}
-                    className={`transition-shadow hover:shadow-xs border ${
-                      isCritical
-                        ? 'border-rose-300 dark:border-rose-900 bg-rose-50/10'
-                        : isAtRisk
-                        ? 'border-amber-300 dark:border-amber-900 bg-amber-50/10'
-                        : 'border-border'
-                    }`}
-                  >
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <CardTitle className="text-base font-semibold">{sub.subjectName}</CardTitle>
-                            {sub.subjectCode && (
-                              <Badge variant="outline" className="text-[10px] font-mono">
-                                {sub.subjectCode}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
-                            <span>
-                              Req: <strong className="text-foreground">{sub.requiredThreshold}%</strong>
-                            </span>
-                            {sub.personalTarget && (
-                              <span>
-                                Target: <strong className="text-foreground">{sub.personalTarget}%</strong>
-                              </span>
-                            )}
-                            <span>
-                              Attended: {sub.currentAttended}/{sub.currentConducted}
-                            </span>
-                          </div>
-                        </div>
-
-                        <Badge
-                          variant={isCritical ? 'destructive' : isAtRisk ? 'secondary' : 'default'}
-                          className={`text-xs font-semibold capitalize ${
-                            !isCritical && !isAtRisk ? 'bg-emerald-600 hover:bg-emerald-600' : ''
-                          }`}
-                        >
-                          {isCritical ? 'Critical' : isAtRisk ? 'At Risk' : 'Safe'}
-                        </Badge>
-                      </div>
-                    </CardHeader>
-
-                    <CardContent className="space-y-4 text-xs">
-                      {/* Attendance Percentage Metric */}
-                      <div className="flex items-baseline justify-between border-b pb-2.5">
-                        <span className="text-muted-foreground">Current Attendance:</span>
-                        <span
-                          className={`text-xl font-bold font-mono ${
-                            isCritical
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : isAtRisk
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
-                          {sub.currentPercentage.toFixed(1)}%
-                        </span>
-                      </div>
-
-                      {/* Actionable Guidance Card */}
-                      <div
-                        className={`p-3 rounded-lg border flex items-start gap-2.5 ${
-                          isCritical
-                            ? 'bg-rose-500/10 border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200'
-                            : isAtRisk
-                            ? 'bg-amber-500/10 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200'
-                            : 'bg-emerald-500/10 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
-                        }`}
-                      >
-                        <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                        <div>
-                          {isCritical ? (
-                            <p className="font-medium">
-                              Need to attend{' '}
-                              <strong>
-                                {sub.neededToRecover} consecutive {sub.neededToRecover === 1 ? 'class' : 'classes'}
-                              </strong>{' '}
-                              to recover above the {sub.requiredThreshold}% requirement.
-                            </p>
-                          ) : isAtRisk ? (
-                            <p className="font-medium">
-                              Low margin: You can miss at most{' '}
-                              <strong>
-                                {sub.canMissWithoutDropping} {sub.canMissWithoutDropping === 1 ? 'class' : 'classes'}
-                              </strong>{' '}
-                              before dropping below {sub.requiredThreshold}%.
-                              {sub.neededForPersonalTarget && sub.neededForPersonalTarget > 0 ? (
-                                <span> ({sub.neededForPersonalTarget} needed for personal target)</span>
-                              ) : null}
-                            </p>
-                          ) : (
-                            <p className="font-medium">
-                              Safe buffer: You can miss up to{' '}
-                              <strong>
-                                {sub.canMissWithoutDropping} {sub.canMissWithoutDropping === 1 ? 'class' : 'classes'}
-                              </strong>{' '}
-                              while staying at or above {sub.requiredThreshold}%.
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Next Class Marginal Delta */}
-                      <div className="bg-muted/40 p-2.5 rounded-lg border space-y-1.5">
-                        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
-                          Next Class Scenario Impact
-                        </span>
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="flex items-center justify-between bg-background p-1.5 rounded border">
-                            <span className="text-muted-foreground flex items-center gap-1">
-                              <TrendingUp className="w-3.5 h-3.5 text-emerald-600" /> Attended:
-                            </span>
-                            <span className="font-mono font-semibold text-emerald-600">
-                              {sub.nextClassScenarios.ifAttended.projectedPercentage.toFixed(1)}% (
-                              +{sub.nextClassScenarios.ifAttended.percentageDelta.toFixed(1)}%)
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between bg-background p-1.5 rounded border">
-                            <span className="text-muted-foreground flex items-center gap-1">
-                              <TrendingDown className="w-3.5 h-3.5 text-rose-600" /> Missed:
-                            </span>
-                            <span
-                              className={`font-mono font-semibold ${
-                                sub.nextClassScenarios.ifMissed.wouldDropBelowThreshold
-                                  ? 'text-rose-600'
-                                  : 'text-amber-600'
-                              }`}
-                            >
-                              {sub.nextClassScenarios.ifMissed.projectedPercentage.toFixed(1)}% (
-                              {sub.nextClassScenarios.ifMissed.percentageDelta.toFixed(1)}%)
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
+            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+              {byPriority.map(({sub,status,stats}) => (
+                <div key={sub.subjectId}><RiskCard sub={sub} status={status} stats={stats} /></div>
+              ))}
             </div>
           ) : (
-            <Card className="text-center py-12">
+            <Card className="mx-auto max-w-xl text-center py-10">
               <CardContent className="space-y-3">
                 <CalendarRange className="w-10 h-10 text-muted-foreground mx-auto" />
                 <h3 className="font-semibold text-base">No active subjects to analyze</h3>
                 <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Enroll subjects in Settings or Timetable to view attendance margins and risk forecasts.
+                  Add a subject on the Subjects page to see your attendance forecast.
                 </p>
               </CardContent>
             </Card>
@@ -685,156 +425,18 @@ export function CalendarPlanner() {
         </div>
       )}
 
-      {/* SUB-VIEW 2: FORWARD SCHEDULE PROJECTION SIMULATOR */}
-      {activeSubTab === 'projections' && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Forward Attendance Trajectory Simulator</CardTitle>
-              <CardDescription>
-                Simulate future attendance across a date window based on your timetable schedule, automatically
-                accounting for declared holidays and cancellations.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleRunProjection} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground">Projection Start Date</label>
-                    <Input
-                      type="date"
-                      value={projStartDate}
-                      onChange={(e) => setProjStartDate(e.target.value)}
-                      required
-                      className="text-xs"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground">Projection End Date</label>
-                    <Input
-                      type="date"
-                      value={projEndDate}
-                      onChange={(e) => setProjEndDate(e.target.value)}
-                      required
-                      className="text-xs"
-                    />
-                  </div>
-                </div>
-
-                {projectionError && (
-                  <p className="text-xs text-rose-600 bg-rose-50 p-2.5 rounded border border-rose-200">
-                    {projectionError}
-                  </p>
-                )}
-
-                <Button type="submit" disabled={isProjecting} className="gap-2 text-xs">
-                  {isProjecting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Simulate Projection Window
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          {/* Simulation Results Display */}
-          {projectionResult && (
-            <div className="space-y-4">
-              {/* Notice Banner */}
-              <div className="p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded-lg text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2">
-                <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600" />
-                <div>
-                  <strong>Projection Boundary Notice:</strong> This projection covers{' '}
-                  <strong>{projectionResult.totalCalendarDays} calendar days</strong> with{' '}
-                  <strong>{projectionResult.totalHolidayDays} holiday/suppressed days</strong> excluded. Future
-                  simulations are mathematical models and do not alter official recorded attendance.
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {projectionResult.subjectProjections.map((proj) => (
-                  <Card key={proj.subjectId} className="border">
-                    <CardHeader className="pb-2">
-                      <div className="flex items-center justify-between">
-                        <CardTitle className="text-base font-semibold">{proj.subjectName}</CardTitle>
-                        <Badge variant="outline" className="text-xs font-mono">
-                          {proj.upcomingClassesCount} Upcoming {proj.upcomingClassesCount === 1 ? 'Class' : 'Classes'}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        Current: {proj.currentActual.attendedUnits}/{proj.currentActual.conductedUnits} (
-                        {proj.currentActual.percentage.toFixed(1)}%) | Req: {proj.requiredThreshold}%
-                      </p>
-                    </CardHeader>
-
-                    <CardContent className="space-y-3 pt-2 text-xs">
-                      {/* Scenario 1: Attend All */}
-                      <div className="bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 p-3 rounded-lg space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
-                            <TrendingUp className="w-4 h-4" /> Attend All Upcoming Classes
-                          </span>
-                          <Badge
-                            variant={proj.scenarios.attendAll.meetsRequiredThreshold ? 'default' : 'destructive'}
-                            className="text-[10px]"
-                          >
-                            {proj.scenarios.attendAll.meetsRequiredThreshold ? 'Meets Requirement' : 'Below Req'}
-                          </Badge>
-                        </div>
-                        <p className="text-muted-foreground">
-                          Projected:{' '}
-                          <strong className="text-emerald-700 dark:text-emerald-300 font-mono">
-                            {proj.scenarios.attendAll.projectedPercentage.toFixed(1)}%
-                          </strong>{' '}
-                          ({proj.scenarios.attendAll.projectedAttended}/{proj.scenarios.attendAll.projectedConducted}{' '}
-                          units)
-                        </p>
-                      </div>
-
-                      {/* Scenario 2: Miss All */}
-                      <div className="bg-rose-50/40 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900 p-3 rounded-lg space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
-                            <TrendingDown className="w-4 h-4" /> Miss All Upcoming Classes
-                          </span>
-                          <Badge
-                            variant={proj.scenarios.missAll.meetsRequiredThreshold ? 'default' : 'destructive'}
-                            className="text-[10px]"
-                          >
-                            {proj.scenarios.missAll.meetsRequiredThreshold ? 'Meets Requirement' : 'Below Req'}
-                          </Badge>
-                        </div>
-                        <p className="text-muted-foreground">
-                          Projected:{' '}
-                          <strong className="text-rose-700 dark:text-rose-300 font-mono">
-                            {proj.scenarios.missAll.projectedPercentage.toFixed(1)}%
-                          </strong>{' '}
-                          ({proj.scenarios.missAll.projectedAttended}/{proj.scenarios.missAll.projectedConducted} units)
-                        </p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* SUB-VIEW 3: ACADEMIC CALENDAR & HOLIDAYS MANAGEMENT */}
       {activeSubTab === 'calendar' && (
-        <div className="space-y-6">
-          {/* Interactive Calendar + Day Inspector */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Month Calendar */}
-            <Card className="lg:col-span-7">
-              <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
-                <div>
-                  <CardTitle className="text-lg">Academic Calendar</CardTitle>
-                  <CardDescription>
-                    Essential holidays and declared events are highlighted. Click any date to inspect or add an event.
-                  </CardDescription>
+            <Card className="min-w-0 lg:col-span-7">
+              <CardHeader className="gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-xl">Academic calendar</CardTitle>
+                  <Button size="sm" onClick={() => openAddEventModal(selectedDateStr)}>
+                    <Plus />Add Event
+                  </Button>
                 </div>
-                <Button
+                {unimportedEssentialHolidays.length > 0 && <Button
                   size="sm"
                   variant="outline"
                   onClick={handleImportEssentialHolidays}
@@ -843,17 +445,11 @@ export function CalendarPlanner() {
                     unimportedEssentialHolidays.length === 0 ||
                     !activeSemesterId
                   }
-                  className="gap-1.5 text-xs shrink-0"
+                  className="justify-self-start gap-1.5 text-xs shrink-0"
                 >
-                  {isImportingHolidays ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5 text-rose-500" />
-                  )}
-                  {unimportedEssentialHolidays.length > 0
-                    ? `Import ${unimportedEssentialHolidays.length} Essential (${displayedYear})`
-                    : `Essential Holidays Added (${displayedYear})`}
-                </Button>
+                  {isImportingHolidays && <Loader2 className="size-4 animate-spin" />}
+                  Import {unimportedEssentialHolidays.length} holidays ({displayedYear})
+                </Button>}
               </CardHeader>
               <CardContent className="space-y-4">
                 {importMessage && (
@@ -865,7 +461,7 @@ export function CalendarPlanner() {
                     <button
                       type="button"
                       onClick={() => setImportMessage(null)}
-                      className="text-[11px] underline hover:no-underline"
+                      className="text-xs underline hover:no-underline"
                     >
                       Dismiss
                     </button>
@@ -875,6 +471,7 @@ export function CalendarPlanner() {
                 <div className="flex justify-center">
                   <Calendar
                     mode="single"
+                    disabled={cutoff ? { after: parseISO(cutoff) } : undefined}
                     selected={selectedDate}
                     onSelect={(date) => date && setSelectedDate(date)}
                     month={calendarMonth}
@@ -890,12 +487,12 @@ export function CalendarPlanner() {
                       essentialHoliday:
                         'bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold ring-1 ring-dashed ring-rose-500/50 rounded-md',
                     }}
-                    className="w-full max-w-md [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(11)] border rounded-lg p-3"
+                    className="w-full max-w-md [--day-min:0px] [--cell-size:--spacing(8)] sm:[--cell-size:--spacing(11)] p-2 sm:p-3"
                   />
                 </div>
 
                 {/* Calendar Legend */}
-                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded bg-blue-500/20 ring-1 ring-blue-500/50 inline-block" />
                     Declared Holiday
@@ -916,260 +513,71 @@ export function CalendarPlanner() {
               </CardContent>
             </Card>
 
-            {/* Selected Date Inspector */}
-            <Card className="lg:col-span-5">
+            <Card className="min-w-0 lg:col-span-5">
               <CardHeader className="pb-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base">
-                      {format(selectedDate, 'EEEE, MMM d, yyyy')}
-                    </CardTitle>
-                    <CardDescription className="text-xs mt-0.5">
-                      Events, holidays, and timetable slots for this date
-                    </CardDescription>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openAddEventModal(selectedDateStr)}
-                    className="gap-1 text-xs h-8 shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add
-                  </Button>
-                </div>
+                <CardTitle className="text-xl">Declared Holidays &amp; Cancellations</CardTitle>
+                <CardDescription>
+                  Classes cancelled on these dates will not count as absences.
+                </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4 text-xs">
-                {/* Essential Holiday Suggestion */}
-                {essentialHolidayOnSelectedDate && (
-                  <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span className="font-semibold text-sm text-rose-900 dark:text-rose-200">
-                          {essentialHolidayOnSelectedDate.name}
-                        </span>
-                      </div>
-                      <Badge variant="outline" className="text-[10px] capitalize border-rose-300 text-rose-700 dark:text-rose-300">
-                        {essentialHolidayOnSelectedDate.category} Holiday
-                      </Badge>
-                    </div>
-                    <p className="text-muted-foreground">{essentialHolidayOnSelectedDate.notes}</p>
-                    {!isSelectedDateSuppressed ? (
-                      <Button
-                        size="sm"
-                        onClick={() => handleQuickMarkHoliday(essentialHolidayOnSelectedDate)}
-                        disabled={isImportingHolidays || !activeSemesterId}
-                        className="w-full h-8 text-xs gap-1.5"
-                      >
-                        <CalendarCheck className="w-3.5 h-3.5" />
-                        Mark as Semester Holiday
-                      </Button>
-                    ) : (
-                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Active in semester calendar (classes suppressed)
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Declared Events on Date */}
-                <div className="space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Declared Events ({eventsOnSelectedDate.length})
-                  </p>
-                  {eventsOnSelectedDate.length === 0 ? (
-                    <p className="text-muted-foreground py-2">
-                      No declared events on this date.
+              <CardContent className="max-h-[60vh] overflow-y-auto">
+                {calendarEvents.length === 0 ? (
+                  <div className="text-center py-12 space-y-2">
+                    <CalendarOff className="w-8 h-8 text-muted-foreground mx-auto" />
+                    <p className="text-sm font-semibold">No holidays or class cancellations configured</p>
+                    <p className="text-xs text-muted-foreground">
+                      Add semester breaks, institutional holidays, or individual class cancellations.
                     </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {eventsOnSelectedDate.map((ev) => (
+                  </div>
+                ) : (
+                  <div className="divide-y border rounded-lg overflow-hidden">
+                    {calendarEvents.map((ev) => {
+                      const isMultiDay = Boolean(ev.endDate && ev.endDate !== ev.eventDate);
+                      const isCancellation = ev.eventType === 'class_cancellation';
+
+                      return (
                         <div
                           key={ev.id}
-                          className="p-2.5 rounded-lg border bg-muted/30 flex items-center justify-between gap-2"
+                          className="p-3.5 flex items-center justify-between hover:bg-muted/30 transition-colors"
                         >
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-foreground">{ev.name}</span>
-                              <Badge variant="outline" className="text-[10px] capitalize">
-                                {ev.eventType.replace('_', ' ')}
-                              </Badge>
+                          <div className="flex min-w-0 items-start gap-3 [overflow-wrap:anywhere]">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-sm text-foreground">{ev.name}</span>
+                              </div>
+
+                              <p className="text-xs text-muted-foreground mt-0.5 flex flex-wrap items-center gap-2">
+                                <span>
+                                  {format(parseISO(ev.eventDate), 'd MMM yyyy')}
+                                  {isMultiDay && ' - ' + format(parseISO(ev.endDate!), 'd MMM yyyy')}
+                                </span>
+                                {isCancellation && ev.periodNumber && (
+                                  <span>| Period #{ev.periodNumber}</span>
+                                )}
+                              </p>
+
+                              {ev.eventType !== 'holiday' && ev.notes && (
+                                <p className="text-xs text-muted-foreground italic mt-1">{ev.notes}</p>
+                              )}
                             </div>
-                            {ev.notes && (
-                              <p className="text-[11px] text-muted-foreground mt-0.5">{ev.notes}</p>
-                            )}
                           </div>
+
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => handleDeleteEvent(ev.id)}
-                            className="text-muted-foreground hover:text-rose-600 h-7 w-7 shrink-0"
+                            aria-label={`Delete ${ev.name}`} onClick={() => handleDeleteEvent(ev.id)}
+                            className="text-muted-foreground hover:text-rose-600 h-8 w-8"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Timetable Classes on Date */}
-                <div className="space-y-2 border-t pt-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Timetable Schedule ({classesOnSelectedDate.length})
-                  </p>
-                  {isSelectedDateSuppressed ? (
-                    <div className="p-2.5 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 text-blue-900 dark:text-blue-200 flex items-start gap-2">
-                      <CalendarOff className="w-4 h-4 shrink-0 mt-0.5 text-blue-600" />
-                      <span>
-                        Classes are suppressed on this date. No expected sessions or absence penalties will be generated.
-                      </span>
-                    </div>
-                  ) : classesOnSelectedDate.length === 0 ? (
-                    <p className="text-muted-foreground py-1">
-                      No classes scheduled on {format(selectedDate, 'EEEE')}s.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {classesOnSelectedDate.map((cls) => {
-                        const isSlotCancelled = eventsOnSelectedDate.some(
-                          (ev) =>
-                            ev.eventType === 'class_cancellation' &&
-                            (!ev.subjectId || ev.subjectId === cls.subjectId) &&
-                            (!ev.periodNumber || ev.periodNumber === cls.periodNumber)
-                        );
-                        return (
-                          <div
-                            key={cls.id}
-                            className={`p-2 rounded border flex items-center justify-between ${
-                              isSlotCancelled ? 'bg-amber-50/30 opacity-75' : 'bg-background'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <BookOpen className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                              <div>
-                                <p className={`font-medium ${isSlotCancelled ? 'line-through' : ''}`}>
-                                  {cls.subjectName || 'Subject'}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground font-mono">
-                                  {cls.startTime}–{cls.endTime}
-                                  {cls.room ? ` · ${cls.room}` : ''}
-                                </p>
-                              </div>
-                            </div>
-                            {isSlotCancelled && (
-                              <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-300">
-                                Cancelled
-                              </Badge>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <div>
-                <CardTitle className="text-lg">Declared Holidays & Cancellations</CardTitle>
-                <CardDescription>
-                  Dates declared here will suppress expected classes from the timetable and prevent false absence
-                  penalties.
-                </CardDescription>
-              </div>
-              <Button
-                size="sm"
-                onClick={() => openAddEventModal(selectedDateStr)}
-                className="gap-1.5 text-xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Holiday or Cancellation
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {calendarEvents.length === 0 ? (
-                <div className="text-center py-12 space-y-2">
-                  <CalendarOff className="w-8 h-8 text-muted-foreground mx-auto" />
-                  <p className="text-sm font-semibold">No holidays or class cancellations configured</p>
-                  <p className="text-xs text-muted-foreground">
-                    Add semester breaks, institutional holidays, or individual class cancellations.
-                  </p>
-                </div>
-              ) : (
-                <div className="divide-y border rounded-lg overflow-hidden">
-                  {calendarEvents.map((ev) => {
-                    const isMultiDay = Boolean(ev.endDate && ev.endDate !== ev.eventDate);
-                    const isCancellation = ev.eventType === 'class_cancellation';
-
-                    return (
-                      <div
-                        key={ev.id}
-                        className="p-3.5 flex items-center justify-between hover:bg-muted/30 transition-colors"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div
-                            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                              isCancellation
-                                ? 'bg-amber-500/10 text-amber-600'
-                                : ev.eventType === 'no_class_day'
-                                ? 'bg-purple-500/10 text-purple-600'
-                                : 'bg-blue-500/10 text-blue-600'
-                            }`}
-                          >
-                            <CalendarIcon className="w-4 h-4" />
-                          </div>
-
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-sm text-foreground">{ev.name}</span>
-                              <Badge variant="outline" className="capitalize text-[10px]">
-                                {ev.eventType.replace('_', ' ')}
-                              </Badge>
-                              {isMultiDay && (
-                                <Badge variant="secondary" className="text-[10px]">
-                                  Multi-day Event
-                                </Badge>
-                              )}
-                            </div>
-
-                            <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2 font-mono">
-                              <span>
-                                {ev.eventDate}
-                                {ev.endDate && ` → ${ev.endDate}`}
-                              </span>
-                              {isCancellation && ev.periodNumber && (
-                                <span>| Period #{ev.periodNumber}</span>
-                              )}
-                            </p>
-
-                            {ev.notes && (
-                              <p className="text-xs text-muted-foreground italic mt-1">{ev.notes}</p>
-                            )}
-                          </div>
-                        </div>
-
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleDeleteEvent(ev.id)}
-                          className="text-muted-foreground hover:text-rose-600 h-8 w-8"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
       )}
 
       {/* MODAL: ADD CALENDAR EVENT / HOLIDAY */}
@@ -1177,16 +585,12 @@ export function CalendarPlanner() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Add Calendar Event or Holiday</DialogTitle>
-            <DialogDescription>
-              Declared holidays and cancellations suppress timetable generation so you are never penalized for unexcused
-              absences.
-            </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleCreateEvent} className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">Event or Holiday Name *</label>
-              <Input
+              <label htmlFor="CalendarPlanner-field-2" className="text-xs font-medium">Event or Holiday Name *</label>
+              <Input id="CalendarPlanner-field-2"
                 placeholder="e.g. Winter Break, National Holiday, Faculty Leave"
                 value={eventName}
                 onChange={(e) => setEventName(e.target.value)}
@@ -1196,8 +600,8 @@ export function CalendarPlanner() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">Event Type *</label>
-              <select
+              <label htmlFor="CalendarPlanner-field-3" className="text-xs font-medium">Event Type *</label>
+              <select id="CalendarPlanner-field-3"
                 value={eventType}
                 onChange={(e) => setEventType(e.target.value as any)}
                 className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-xs focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
@@ -1208,11 +612,12 @@ export function CalendarPlanner() {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="field-grid">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium">Start Date *</label>
-                <Input
+                <label htmlFor="CalendarPlanner-field-4" className="text-xs font-medium">Start date *</label>
+                <Input id="CalendarPlanner-field-4"
                   type="date"
+                  max={cutoff ?? undefined}
                   value={eventDate}
                   onChange={(e) => setEventDate(e.target.value)}
                   required
@@ -1221,9 +626,10 @@ export function CalendarPlanner() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium">End Date (For Multi-Day Range)</label>
-                <Input
+                <label htmlFor="CalendarPlanner-field-5" className="text-xs font-medium">End date (optional)</label>
+                <Input id="CalendarPlanner-field-5"
                   type="date"
+                  max={cutoff ?? undefined}
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   min={eventDate}
@@ -1233,10 +639,10 @@ export function CalendarPlanner() {
             </div>
 
             {eventType === 'class_cancellation' && (
-              <div className="grid grid-cols-2 gap-3 bg-muted/40 p-3 rounded-lg border">
+              <div className="field-grid bg-muted/40 p-3 rounded-lg border">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium">Affected Subject</label>
-                  <select
+                  <label htmlFor="CalendarPlanner-field-6" className="text-xs font-medium">Affected Subject</label>
+                  <select id="CalendarPlanner-field-6"
                     value={targetSubjectId}
                     onChange={(e) => setTargetSubjectId(e.target.value)}
                     className="w-full h-8 rounded-md border border-input bg-background px-2 py-1 text-xs"
@@ -1244,15 +650,15 @@ export function CalendarPlanner() {
                     <option value="">All Subjects on Date</option>
                     {activeSubjects.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({s.code || s.type})
+                        {s.name} ({s.type})
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium">Period Slot # (Optional)</label>
-                  <Input
+                  <label htmlFor="CalendarPlanner-field-7" className="text-xs font-medium">Period Slot # (Optional)</label>
+                  <Input id="CalendarPlanner-field-7"
                     type="number"
                     min={1}
                     max={12}
@@ -1266,8 +672,8 @@ export function CalendarPlanner() {
             )}
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">Notes (Optional)</label>
-              <Input
+              <label htmlFor="CalendarPlanner-field-8" className="text-xs font-medium">Notes (Optional)</label>
+              <Input id="CalendarPlanner-field-8"
                 placeholder="Optional notes or context"
                 value={eventNotes}
                 onChange={(e) => setEventNotes(e.target.value)}

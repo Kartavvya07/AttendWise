@@ -1,5 +1,5 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { api, ApiError } from '@/src/lib/api';
+import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { api, ApiError, sessionInvalidatedEvent } from '@/src/lib/api';
 
 export interface UserProfile {
   id: string;
@@ -10,9 +10,11 @@ export interface UserProfile {
 interface AuthContextType {
   user: UserProfile | null;
   isLoading: boolean;
+  sessionExpired: boolean;
   error: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (displayName: string, email: string, password: string) => Promise<void>;
+  googleLogin: (credential: string) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -22,6 +24,7 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Restore authenticated user on page load via /api/auth/me
@@ -52,11 +55,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!user) return;
+    const onSessionInvalidated = () => {
+      setUser(null);
+      setSessionExpired(true);
+    };
+    window.addEventListener(sessionInvalidatedEvent, onSessionInvalidated);
+    return () => window.removeEventListener(sessionInvalidatedEvent, onSessionInvalidated);
+  }, [user]);
+
   const login = async (email: string, password: string) => {
     setError(null);
     try {
       const data = await api.post<{ user: UserProfile }>('/api/auth/login', { email, password });
       setUser(data.user);
+      setSessionExpired(false);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Login failed. Please try again.';
       setError(message);
@@ -73,12 +87,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         password,
       });
       setUser(data.user);
+      setSessionExpired(false);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Registration failed. Please try again.';
       setError(message);
       throw err;
     }
   };
+
+  const googleLogin = useCallback(async (credential: string) => {
+    setError(null);
+    try {
+      const data = await api.post<{ user: UserProfile }>('/api/auth/google', { credential });
+      setUser(data.user);
+      setSessionExpired(false);
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'Google sign-in failed. Please try again.';
+      setError(message);
+      throw err;
+    }
+  }, []);
 
   const logout = async () => {
     try {
@@ -97,9 +125,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         isLoading,
+        sessionExpired,
         error,
         login,
         register,
+        googleLogin,
         logout,
         clearError,
       }}

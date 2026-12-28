@@ -7,3 +7,22 @@ coverage/
 uploads/
 .env*
 !.env.example
+.vercel/
+.vercel
+
+# Private student exports, local reviews and database backups
+*.csv
+*.tsv
+*.xls
+*.xlsx
+*.dump
+*.sql.gz
+*.sqlite*
+*.pem
+*.key
+*.p12
+*.zip
+docs/**/*.png
+docs/**/*.pdf
+docs/AttendWise-UI-audit.html
+__pycache__/

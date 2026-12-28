@@ -16,6 +16,7 @@ export interface SubjectRiskAnalysis {
   subjectCode?: string | null;
   requiredThreshold: number;
   personalTarget?: number | null;
+  classCounts?: { attended: number; total: number };
   currentAttended: number;
   currentConducted: number;
   currentPercentage: number;
@@ -155,6 +156,7 @@ export async function getPlannerOverview(
       subjectCode: sub.code,
       requiredThreshold: threshold,
       personalTarget: pTarget,
+      classCounts: stats.classCounts,
       currentAttended: attended,
       currentConducted: conducted,
       currentPercentage: currentPct,

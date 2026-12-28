@@ -1,0 +1,1 @@
+ALTER TABLE "semesters" ADD COLUMN "last_working_day" date;

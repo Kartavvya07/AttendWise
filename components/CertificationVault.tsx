@@ -1,47 +1,29 @@
-import { useState, useEffect, useCallback } from 'react';
+import { format, parseISO } from 'date-fns';
+import { certificateTitle } from '@/lib/certificateTitle';
+import { useAuth } from '@/src/context/AuthContext';
+import { CERTIFICATE_SCAN_LIMIT } from '../lib/certificateLimits';
+import { matchingEvent, duplicateMessage } from '../lib/certificateDuplicate';
+import { FilePicker } from './ui/file-picker';
+import { useState, useEffect } from 'react';
 import type React from 'react';
-import { useAttendance } from '@/lib/useAttendance';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { useAttendance, type ServerSession } from '@/lib/useAttendance';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Award,
-  Upload,
-  FileText,
-  FileCheck2,
-  FileClock,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  XCircle,
-  Eye,
-  Trash2,
-  Plus,
-  ShieldCheck,
-  ShieldAlert,
-  Loader2,
-  Info,
-  Calendar,
-  Layers,
-  TrendingUp,
-  FileWarning,
-} from 'lucide-react';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { api } from '@/src/lib/api';
-import { format } from 'date-fns';
+import { api, ApiError } from '@/src/lib/api';
+import { CertificateCard } from './CertificateCard';
 
 export interface CertificateItem {
   id: string;
   userId: string;
   eventName: string;
+  activityPoints?: string | null;
   organizer?: string | null;
   recipientName?: string | null;
   issueDate?: string | null;
@@ -59,149 +41,124 @@ export interface CertificateItem {
   createdAt: string;
 }
 
-export interface ClaimItemSession {
-  id: string;
-  claimId: string;
-  subjectId: string;
-  subjectName?: string;
-  sessionDate: string;
-  periodNumber: number;
-  units: number;
-  status: string;
-}
-
-export interface ClaimAuditItem {
-  id: string;
-  claimId: string;
-  previousStatus?: string | null;
-  newStatus: string;
-  changedByRole: string;
-  reason?: string | null;
-  createdAt: string;
-}
-
-export interface ClaimItem {
-  id: string;
-  userId: string;
-  certificateId: string;
-  semesterId: string;
-  status: 'pending' | 'student_reported_approved' | 'institution_verified_approved' | 'rejected';
-  claimNotes?: string | null;
-  reviewedBy?: string | null;
-  reviewedAt?: string | null;
-  rejectionReason?: string | null;
-  createdAt: string;
-  items?: ClaimItemSession[];
-  auditTrail?: ClaimAuditItem[];
-}
-
-export interface ProvisionalAttendanceSummary {
-  subjectId: string;
-  subjectName: string;
-  requiredThreshold: number;
-  official: {
-    attendedUnits: number;
-    conductedUnits: number;
-    percentage: number;
-  };
-  provisionalWithStudentReportedClaims: {
-    studentReportedUnits: number;
-    provisionalAttendedUnits: number;
-    conductedUnits: number;
-    projectedPercentage: number;
-    percentageGain: number;
-    isProvisional: boolean;
-    notice: string;
-  };
-  pendingClaimsUnits: number;
-}
+import type { CertificateSession } from '@/lib/certificateAttendance';
 
 export function CertificationVault() {
-  const { activeSemesterId, activeSemester, serverSubjects } = useAttendance();
+  const { user } = useAuth();
+  const { activeSemesterId, serverSubjects } = useAttendance();
 
-  const [activeTab, setActiveTab] = useState<'certificates' | 'claims' | 'provisional'>('claims');
+  const [savedInBatch, setSavedInBatch] = useState<CertificateItem[]>([]);
   const [certificates, setCertificates] = useState<CertificateItem[]>([]);
-  const [claims, setClaims] = useState<ClaimItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   // Upload Modal State
-  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [queue, setQueue] = useState<File[]>([]);
+  const [batchSize, setBatchSize] = useState(0);
+  const [savedCount, setSavedCount] = useState(0);
+  const [linkedInBatch, setLinkedInBatch] = useState<string[]>([]);
+  const [points, setPoints] = useState('');
   const [uploadEventName, setUploadEventName] = useState('');
   const [uploadOrganizer, setUploadOrganizer] = useState('');
   const [uploadRecipient, setUploadRecipient] = useState('');
-  const [uploadStartDate, setUploadStartDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [uploadStartDate, setUploadStartDate] = useState('');
   const [uploadEndDate, setUploadEndDate] = useState('');
   const [uploadStartTime, setUploadStartTime] = useState('');
   const [uploadEndTime, setUploadEndTime] = useState('');
   const [uploadNotes, setUploadNotes] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
   const [fileBase64, setFileBase64] = useState<string | null>(null);
+  const [fileMimeType, setFileMimeType] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
+  const [isExtracting, setIsExtracting] = useState(false);
 
-  // Submit Claim Modal State
-  const [isClaimModalOpen, setIsClaimModalOpen] = useState(false);
+  // Certificate upload and attendance selection
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [selectedCertId, setSelectedCertId] = useState('');
-  const [claimNotes, setClaimNotes] = useState('');
-  const [claimSessions, setClaimSessions] = useState<
-    Array<{ subjectId: string; sessionDate: string; periodNumber: number; units: number }>
-  >([{ subjectId: '', sessionDate: format(new Date(), 'yyyy-MM-dd'), periodNumber: 1, units: 1 }]);
-  const [claimError, setClaimError] = useState<string | null>(null);
-  const [isSubmittingClaim, setIsSubmittingClaim] = useState(false);
+  const [recordedSessions, setRecordedSessions] = useState<ServerSession[] | null>(null);
+  const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
+  const [sessionLoadAttempt, setSessionLoadAttempt] = useState(0);
+  const [excludedSessions, setExcludedSessions] = useState<string[]>([]);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Selected Claim Details State
-  const [selectedClaimDetail, setSelectedClaimDetail] = useState<ClaimItem | null>(null);
-  const [isDetailOpen, setIsDetailOpen] = useState(false);
-
-  // Update Status Modal State
-  const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
-  const [claimToUpdate, setClaimToUpdate] = useState<ClaimItem | null>(null);
-  const [newStatus, setNewStatus] = useState<'student_reported_approved' | 'rejected'>('student_reported_approved');
-  const [statusReason, setStatusReason] = useState('');
-  const [statusError, setStatusError] = useState<string | null>(null);
-  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
-
-  // Provisional Simulation State
-  const [simSubjectId, setSimSubjectId] = useState('');
-  const [simSummary, setSimSummary] = useState<ProvisionalAttendanceSummary | null>(null);
-  const [isSimLoading, setIsSimLoading] = useState(false);
-
-  const activeSubjects = serverSubjects.filter((s) => !s.isArchived);
-
-  // Fetch Certificates
-  const fetchCertificates = useCallback(async () => {
-    try {
-      const res = await api.get<{ certificates: CertificateItem[] }>('/api/vault/certificates');
-      setCertificates(res.certificates || []);
-    } catch (err) {
-      console.error('Error fetching certificates:', err);
-    }
-  }, []);
-
-  // Fetch Claims
-  const fetchClaims = useCallback(async () => {
-    if (!activeSemesterId) return;
-    setIsLoading(true);
-    try {
-      const res = await api.get<{ claims: ClaimItem[] }>(
-        `/api/vault/claims?semesterId=${activeSemesterId}`
-      );
-      setClaims(res.claims || []);
-    } catch (err) {
-      console.error('Error fetching claims:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeSemesterId]);
-
+  const [items, setItems] = useState<CertificateSession[]>([]);
+  const [error, setError] = useState('');
+  const [updating, setUpdating] = useState(false);
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    fetchCertificates();
-    fetchClaims();
-  }, [fetchCertificates, fetchClaims]);
+    let current = true;
+    setIsLoading(true);
+    setError('');
+    Promise.all([
+      api.get<{certificates: CertificateItem[]}>('/api/vault/certificates'),
+      activeSemesterId ? api.get<{items: CertificateSession[]}>('/api/vault/attendance?semesterId=' + activeSemesterId) : {items: []},
+    ]).then(([vault, attendance]) => {
+      if (!current) return;
+      setCertificates(vault.certificates.map(cert => ({ ...cert, eventName: certificateTitle(cert.eventName, user?.displayName) })));
+      setItems(attendance.items);
+    }).catch(() => {
+      if (current) setError('Could not load your certificates. Please retry.');
+    }).finally(() => { if (current) setIsLoading(false); });
+    return () => { current = false; };
+  }, [activeSemesterId, revision]);
+
+  const [management, setManagement] = useState<{ cert: CertificateItem; action: 'dates' | 'delete' } | null>(null);
+  const [managementError, setManagementError] = useState('');
+
+  async function manageCertificate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!management || updating) return;
+    const { action, cert } = management;
+    const path = '/api/vault/certificates/' + cert.id;
+    const form = new FormData(event.currentTarget);
+    setUpdating(true);
+    setManagementError('');
+    try {
+      if (action === 'delete') {
+        await api.delete(path + '?unlink=true');
+        setUploadNotice('Certificate deleted.');
+      } else {
+        await api.patch(path + '/dates', { eventName: certificateTitle(String(form.get('eventName'))), startDate: form.get('startDate'), endDate: form.get('endDate') || null });
+        setUploadNotice('Certificate updated.');
+      }
+      setManagement(null);
+      setRevision(n => n + 1);
+    } catch (error) {
+      setManagementError(error instanceof ApiError ? error.message : 'Could not update the certificate. Please retry.');
+    } finally { setUpdating(false); }
+  }
+
+  async function savePoints(id: string, activityPoints: number | null) {
+    setUpdating(true);
+    setError('');
+    try {
+      const result = await api.patch<{activityPoints: string | null}>('/api/vault/certificates/' + id + '/points', {activityPoints});
+      setCertificates(old => old.map(c => c.id === id ? {...c, activityPoints: result.activityPoints} : c));
+      return true;
+    } catch {
+      setError('Could not update activity points. Please retry.');
+      return false;
+    } finally { setUpdating(false); }
+  }
+
+  async function setDay(item: CertificateSession, status: 'pending' | 'granted') {
+    const {certificateId: id, subjectId, date} = item;
+    setUpdating(true);
+    setError('');
+    setUploadNotice(null);
+    try {
+      await api.patch('/api/vault/certificates/' + id + '/attendance', { semesterId: activeSemesterId, subjectId, date, status });
+      setItems(old => old.map(i => i.certificateId === id && i.subjectId === subjectId && i.date === date && i.status !== 'institution_verified_approved'
+        ? { ...i, status: status === 'granted' ? 'student_reported_approved' : 'pending' } : i));
+    } catch {
+      setError('Could not update attendance. Please retry.');
+    } finally { setUpdating(false); }
+  }
 
   // Handle File Selection
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const readCertificate = (file?: File) => {
     setUploadError(null);
     if (!file) {
       setSelectedFile(null);
@@ -209,1028 +166,470 @@ export function CertificationVault() {
       return;
     }
 
-    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
-    const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
+    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+    const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png'];
     const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
 
     if (!allowedTypes.includes(file.type) && !allowedExts.includes(ext)) {
-      setUploadError('Invalid file format. Allowed formats: PDF, PNG, JPEG, WebP');
+      setUploadError('Choose a PDF, PNG, or JPEG file');
       setSelectedFile(null);
       setFileBase64(null);
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File size exceeds the 5 MB limit');
+    if (file.size > (import.meta.env.VITE_VERCEL_ENV ? 3 : 5) * 1024 * 1024) {
+      setUploadError(`File size exceeds the ${import.meta.env.VITE_VERCEL_ENV ? 3 : 5} MB limit`);
       setSelectedFile(null);
       setFileBase64(null);
       return;
     }
 
+    resetUploadForm();
     setSelectedFile(file);
+    setUploadEventName(certificateTitle(file.name, user?.displayName));
+    setIsExtracting(true);
+    const mimeType = allowedTypes.includes(file.type)
+      ? file.type
+      : ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : 'image/jpeg';
+    setFileMimeType(mimeType);
     const reader = new FileReader();
-    reader.onload = () => {
-      setFileBase64(reader.result as string);
+    reader.onload = async () => {
+      const encoded = reader.result as string;
+      setFileBase64(encoded);
+      let tryPdfDates = mimeType === 'application/pdf';
+      try {
+        const result = await api.post<{ metadata: Record<string, string> }>('/api/vault/certificates/extract', {
+          mimeType,
+          fileBase64: encoded,
+        });
+        const metadata = result.metadata;
+        setPoints(metadata.activityPoints == null ? '' : String(metadata.activityPoints));
+        setUploadEventName(certificateTitle(metadata.eventName || file.name, user?.displayName));
+        setUploadOrganizer(metadata.organizer || '');
+        setUploadRecipient(metadata.recipientName || '');
+        if (metadata.startDate) tryPdfDates = false;
+        setUploadStartDate(metadata.startDate || '');
+        setUploadEndDate(metadata.endDate !== metadata.startDate ? metadata.endDate || '' : '');
+        setUploadStartTime(metadata.startTime || '');
+        setUploadEndTime(metadata.endTime || '');
+        setUploadNotes(metadata.notes || '');
+      } catch (error) {
+        if (error instanceof ApiError && [401, 409].includes(error.status)) tryPdfDates = false;
+        if (error instanceof ApiError && error.status === 409) setFileBase64('');
+        setUploadError(error instanceof ApiError
+          ? error.status === 401 ? 'Your session expired. Sign in again to read the certificate.' : error.message
+          : 'Could not reach the server. Check your connection or enter the event dates.');
+      } finally {
+        if (tryPdfDates) {
+          try {
+            const { readPdfDates } = await import('../lib/pdfCertificate');
+            const dates = await readPdfDates(file);
+            if (dates) {
+              setUploadStartDate(dates.startDate);
+              setUploadEndDate(dates.endDate || '');
+            }
+          } catch {
+            // Image-only or unreadable PDFs can still be reviewed manually.
+          }
+        }
+        setIsExtracting(false);
+      }
     };
     reader.onerror = () => {
+      setIsExtracting(false);
       setUploadError('Failed to read file');
     };
     reader.readAsDataURL(file);
   };
 
-  // Handle Certificate Upload
-  const handleUploadCertificate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedFile || !fileBase64) {
-      setUploadError('Please select a valid certificate document file');
-      return;
-    }
-
-    setIsUploading(true);
-    setUploadError(null);
-
-    try {
-      await api.post('/api/vault/certificates/upload', {
-        eventName: uploadEventName.trim(),
-        organizer: uploadOrganizer.trim() || null,
-        recipientName: uploadRecipient.trim() || null,
-        startDate: uploadStartDate || null,
-        endDate: uploadEndDate || null,
-        startTime: uploadStartTime || null,
-        endTime: uploadEndTime || null,
-        notes: uploadNotes.trim() || null,
-        fileName: selectedFile.name,
-        mimeType: selectedFile.type,
-        fileBase64,
-      });
-
-      setIsUploadOpen(false);
-      resetUploadForm();
-      await fetchCertificates();
-    } catch (err: any) {
-      setUploadError(err.message || 'Failed to upload certificate');
-    } finally {
-      setIsUploading(false);
-    }
+  const uploadCertificate = async () => {
+    if (!selectedFile || !fileBase64) throw new Error('Choose a certificate file.');
+    return api.post<{ certificate: CertificateItem; claimedDates: string[] }>('/api/vault/certificates/upload', {
+      eventName: certificateTitle(uploadEventName, user?.displayName),
+      activityPoints: points === '' ? null : Number(points),
+      organizer: uploadOrganizer.trim() || null,
+      recipientName: uploadRecipient.trim() || null,
+      startDate: uploadStartDate || null,
+      endDate: uploadEndDate || null,
+      startTime: uploadStartTime || null,
+      endTime: uploadEndTime || null,
+      notes: uploadNotes.trim() || null,
+      fileName: selectedFile.name,
+      mimeType: fileMimeType,
+      fileBase64,
+      attendance: activeSemesterId && includedSessions.length ? {
+        semesterId: activeSemesterId,
+        sessionIds: includedSessions.map((session) => session.id),
+      } : undefined,
+    });
   };
 
   const resetUploadForm = () => {
     setUploadEventName('');
+    setPoints('');
     setUploadOrganizer('');
     setUploadRecipient('');
-    setUploadStartDate(format(new Date(), 'yyyy-MM-dd'));
+    setUploadStartDate('');
     setUploadEndDate('');
     setUploadStartTime('');
     setUploadEndTime('');
     setUploadNotes('');
     setSelectedFile(null);
     setFileBase64(null);
+    setFileMimeType('');
     setUploadError(null);
+    setIsExtracting(false);
   };
 
-  // Handle Delete Certificate
-  const handleDeleteCertificate = async (certId: string) => {
-    try {
-      await api.delete(`/api/vault/certificates/${certId}`);
-      await fetchCertificates();
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete certificate');
-    }
-  };
+  const openUploadForm = () => {
+    resetUploadForm();
 
-  // Add Item Row to Claim Form
-  const addClaimItemRow = () => {
-    setClaimSessions([
-      ...claimSessions,
-      { subjectId: '', sessionDate: format(new Date(), 'yyyy-MM-dd'), periodNumber: 1, units: 1 },
-    ]);
-  };
-
-  const removeClaimItemRow = (index: number) => {
-    setClaimSessions(claimSessions.filter((_, i) => i !== index));
-  };
-
-  const updateClaimItemRow = (index: number, field: string, value: any) => {
-    const updated = [...claimSessions];
-    updated[index] = { ...updated[index], [field]: value };
-    setClaimSessions(updated);
-  };
-
-  // Submit Claim
-  const handleSubmitClaim = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeSemesterId) return;
-    if (!selectedCertId) {
-      setClaimError('Please select a supporting certificate from your vault');
-      return;
-    }
-
-    const invalid = claimSessions.some((item) => !item.subjectId || !item.sessionDate);
-    if (invalid) {
-      setClaimError('All claim items must specify a subject and session date');
-      return;
-    }
-
-    setIsSubmittingClaim(true);
-    setClaimError(null);
-
-    try {
-      await api.post('/api/vault/claims', {
-        certificateId: selectedCertId,
-        semesterId: activeSemesterId,
-        claimNotes: claimNotes.trim() || null,
-        items: claimSessions.map((s) => ({
-          subjectId: s.subjectId,
-          sessionDate: s.sessionDate,
-          periodNumber: s.periodNumber,
-          units: s.units,
-        })),
-      });
-
-      setIsClaimModalOpen(false);
-      resetClaimForm();
-      await fetchClaims();
-    } catch (err: any) {
-      setClaimError(err.message || 'Failed to submit claim');
-    } finally {
-      setIsSubmittingClaim(false);
-    }
-  };
-
-  const resetClaimForm = () => {
     setSelectedCertId('');
-    setClaimNotes('');
-    setClaimSessions([
-      { subjectId: '', sessionDate: format(new Date(), 'yyyy-MM-dd'), periodNumber: 1, units: 1 },
-    ]);
-    setClaimError(null);
+    setUploadNotice(null);
+    setSaveError(null);
+    setExcludedSessions([]);
+    setIsUploadOpen(true);
   };
 
-  // Open Claim Details Modal
-  const handleOpenClaimDetail = async (claimId: string) => {
-    try {
-      const res = await api.get<{
-        claim: ClaimItem;
-        items: ClaimItemSession[];
-        auditTrail: ClaimAuditItem[];
-      }>(`/api/vault/claims/${claimId}`);
-
-      setSelectedClaimDetail({
-        ...res.claim,
-        items: res.items,
-        auditTrail: res.auditTrail,
-      });
-      setIsDetailOpen(true);
-    } catch (err: any) {
-      alert(err.message || 'Failed to load claim details');
-    }
-  };
-
-  // Update Status
-  const handleUpdateStatus = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!claimToUpdate) return;
-    setIsUpdatingStatus(true);
-    setStatusError(null);
-
-    try {
-      await api.patch(`/api/vault/claims/${claimToUpdate.id}/status`, {
-        status: newStatus,
-        reason: statusReason.trim() || undefined,
-      });
-
-      setIsStatusModalOpen(false);
-      setClaimToUpdate(null);
-      setStatusReason('');
-      await fetchClaims();
-      if (simSubjectId) {
-        await fetchProvisionalSimulation(simSubjectId);
-      }
-    } catch (err: any) {
-      setStatusError(err.message || 'Failed to update claim status');
-    } finally {
-      setIsUpdatingStatus(false);
-    }
-  };
-
-  // Fetch Provisional Simulation for Subject
-  const fetchProvisionalSimulation = async (subjectId: string) => {
-    if (!subjectId) {
-      setSimSummary(null);
+  function beginBatch(files: File[]) {
+    if (!files.length || isExtracting || isSaving) return;
+    if (files.length > CERTIFICATE_SCAN_LIMIT) {
+      setUploadError('You selected ' + files.length + ' files. Choose up to ' + CERTIFICATE_SCAN_LIMIT + ' at a time.');
       return;
     }
-    setIsSimLoading(true);
+    setBatchSize(files.length);
+    setSavedCount(0);
+    setLinkedInBatch([]);
+    setSavedInBatch([]);
+    setUploadNotice(null);
+    setQueue(files);
+    startFile(files[0]);
+  }
+
+  function startFile(file: File) {
+    resetUploadForm();
+    setSelectedCertId('');
+    setExcludedSessions([]);
+    setSaveError(null);
+    readCertificate(file);
+  }
+
+  function finishBatch(saved: number) {
+    setQueue([]);
+    setBatchSize(0);
+    setSavedCount(0);
+    setLinkedInBatch([]);
+    setSavedInBatch([]);
+    resetUploadForm();
+    setSaveError(null);
+    setExcludedSessions([]);
+    setIsUploadOpen(false);
+    if (saved) {
+      setUploadNotice(saved === 1 ? 'Certificate saved.' : saved + ' certificates saved.');
+      setIsLoading(true);
+      setRevision(n => n + 1);
+    }
+  }
+
+  function advance(saved: boolean) {
+    const count = savedCount + Number(saved);
+    if (queue.length <= 1) return finishBatch(count);
+    setSavedCount(count);
+    setQueue(queue.slice(1));
+    startFile(queue[1]);
+  }
+
+  const selectCertificate = (id: string) => {
+    resetUploadForm();
+    setSelectedCertId(id);
+    setSaveError(null);
+    setExcludedSessions([]);
+    const certificate = certificates.find((item) => item.id === id);
+    setUploadStartDate(certificate?.startDate || '');
+    setUploadEndDate(certificate?.endDate || '');
+    setUploadStartTime(certificate?.startTime || '');
+    setUploadEndTime(certificate?.endTime || '');
+  };
+
+  useEffect(() => {
+    if (!isUploadOpen && !selectedFile) return;
+    let cancelled = false;
+    setRecordedSessions(null);
+    setSessionLoadError(null);
+    api.get<{ sessions: ServerSession[] }>('/api/sessions').then(({ sessions }) => {
+      if (!cancelled) setRecordedSessions(sessions);
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      setSessionLoadError(error instanceof ApiError && error.status === 401
+        ? 'Your session expired. Sign in again to load missed classes.'
+        : 'Could not load missed classes.');
+    });
+    return () => { cancelled = true; };
+  }, [isUploadOpen, selectedFile, sessionLoadAttempt]);
+
+  const eventEndDate = uploadEndDate || uploadStartDate;
+  const matchingSessions: ServerSession[] = recordedSessions && !isExtracting && uploadStartDate && (fileBase64 || selectedCertId)
+    ? recordedSessions.filter((session) =>
+        !linkedInBatch.includes(session.id) &&
+        !items.some(i => i.sessionId === session.id && (i.certificateId === selectedCertId || i.status !== 'rejected')) &&
+        serverSubjects.some((subject) => subject.id === session.subjectId && subject.semesterId === activeSemesterId) &&
+        session.status === 'conducted' &&
+        session.outcome === 'absent' &&
+        session.sessionDate >= uploadStartDate &&
+        session.sessionDate <= eventEndDate &&
+        (!uploadStartTime || !uploadEndTime || (
+          session.startTime && session.endTime &&
+          session.startTime < uploadEndTime && session.endTime > uploadStartTime
+        ))
+      )
+    : [];
+  const includedSessions = matchingSessions.filter((session) => !excludedSessions.includes(session.id));
+
+  const duplicate = fileBase64 && !isExtracting && matchingEvent([...certificates, ...savedInBatch], {
+    eventName: uploadEventName, startDate: uploadStartDate, endDate: uploadEndDate,
+  });
+  const canSave = !duplicate && (!!selectedCertId || !!uploadEventName.trim()) && !isExtracting && !isSaving
+    && (!uploadStartDate || eventEndDate >= uploadStartDate)
+    && (!activeSemesterId || !uploadStartDate || recordedSessions !== null || !!sessionLoadError)
+    && (!!fileBase64 || (!!selectedCertId && includedSessions.length > 0));
+
+  const handleSaveCertificate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSave) return;
+
+    setIsSaving(true);
+    setSaveError(null);
     try {
-      const res = await api.get<ProvisionalAttendanceSummary>(
-        `/api/vault/provisional-attendance/${subjectId}`
-      );
-      setSimSummary(res);
+
+      const result: { certificate?: CertificateItem; claimedDates: string[] } = selectedCertId && activeSemesterId
+        ? await api.post<{claimedDates: string[]}>('/api/vault/certificates/' + selectedCertId + '/attendance', {
+            semesterId: activeSemesterId, sessionIds: includedSessions.map(s => s.id),
+          })
+        : await uploadCertificate();
+      if (!selectedCertId) {
+        const saved = result.certificate;
+        if (saved) setSavedInBatch(old => [...old, saved]);
+        if (result.claimedDates.length) setLinkedInBatch(old => [...old, ...includedSessions.map(s => s.id)]);
+        advance(true);
+        return;
+      }
+      setUploadNotice(result.claimedDates.length ? 'Absences linked. Mark each day as granted when your college confirms it.'
+        : selectedCertId ? 'No new absences to link.' : 'Certificate saved.');
+      resetUploadForm();
+      setIsUploadOpen(false);
+      setIsLoading(true);
+      setRevision(n => n + 1);
     } catch (err) {
-      console.error('Error fetching provisional attendance:', err);
+      setSaveError(err instanceof Error ? err.message : 'Could not save the certificate.');
     } finally {
-      setIsSimLoading(false);
+      setIsSaving(false);
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'institution_verified_approved':
-        return (
-          <Badge className="bg-emerald-600 hover:bg-emerald-600 gap-1 text-[11px]">
-            <ShieldCheck className="w-3 h-3" /> Institution Verified
-          </Badge>
-        );
-      case 'student_reported_approved':
-        return (
-          <Badge className="bg-blue-600 hover:bg-blue-600 gap-1 text-[11px]">
-            <CheckCircle2 className="w-3 h-3" /> Student-Reported Approval
-          </Badge>
-        );
-      case 'rejected':
-        return (
-          <Badge variant="destructive" className="gap-1 text-[11px]">
-            <XCircle className="w-3 h-3" /> Rejected
-          </Badge>
-        );
-      default:
-        return (
-          <Badge variant="outline" className="border-amber-400 text-amber-700 dark:text-amber-300 gap-1 text-[11px]">
-            <FileClock className="w-3 h-3" /> Pending Review
-          </Badge>
-        );
-    }
-  };
+  const inline = !isLoading && !error && certificates.length === 0;
+  const uploadForm = (
+    <form onSubmit={handleSaveCertificate} key={batchSize - queue.length} className="min-w-0 space-y-4">
+      {!selectedCertId && <div className="space-y-3">
+        {batchSize > 1 && <div className="space-y-2" role="status">
+          <div className="flex justify-between gap-2 text-sm font-medium">
+            <span>Certificate {batchSize - queue.length + 1} of {batchSize}</span><span>{savedCount} saved</span>
+          </div>
+          <progress className="block h-1.5 w-full accent-teal-800" aria-label="Certificates reviewed" max={batchSize} value={batchSize - queue.length} />
+          <p className="wrap-anywhere text-sm">{queue[0]?.name}</p>
+        </div>}
+        {batchSize <= 1 && <FilePicker label={selectedFile ? 'Replace certificate' : 'Choose certificate files'}
+          multiple accept="application/pdf,image/png,image/jpeg" disabled={isExtracting || isSaving}
+          files={selectedFile ? [selectedFile] : []} onFiles={beginBatch}
+          hint={`Up to ${CERTIFICATE_SCAN_LIMIT} files · PDF, PNG or JPEG · Up to ${import.meta.env.VITE_VERCEL_ENV ? 3 : 5} MB each`} />}
+      </div>}
+      {!selectedCertId && <p className="text-sm text-muted-foreground">{batchSize > 1 ? 'Review and save this certificate before the next file is processed.' : 'Each file is reviewed separately.'}</p>}
+      {isExtracting && <p role="status" className="text-sm text-muted-foreground">Reading certificate...</p>}
+      {uploadError && <p role="alert" className="text-sm text-destructive">{uploadError}</p>}
+
+      {!isExtracting && (fileBase64 || selectedCertId) && (
+        <div className="space-y-3">
+          {fileBase64 && <label className="block space-y-1 text-sm font-medium">
+            <span>Event name</span>
+            <Input required value={uploadEventName} disabled={isSaving} maxLength={200}
+              onChange={event => setUploadEventName(event.target.value)} />
+          </label>}
+          {duplicate && <p role="alert" className="text-sm text-destructive">
+            {duplicateMessage(duplicate)} Check the event name and dates or {batchSize > 1 ? 'skip this file' : 'choose another file'}.
+          </p>}
+          {fileBase64 && <label className="block space-y-1 text-sm font-medium">
+            <span>Activity points (optional)</span>
+            <Input type="number" min="0" max="99999999.99" step="0.01" placeholder="Enter points if awarded"
+              value={points} disabled={isSaving} onChange={event => setPoints(event.target.value)} />
+          </label>}
+          {fileBase64 && (
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">Certificate details</summary>
+              <fieldset className="mt-2 grid grid-cols-2 gap-3 text-sm" disabled={isSaving}>
+                <label className="space-y-1">
+                  <span>Organizer</span>
+                  <Input value={uploadOrganizer} maxLength={200} onChange={(event) => setUploadOrganizer(event.target.value)} />
+                </label>
+                <label className="space-y-1">
+                  <span>Recipient</span>
+                  <Input value={uploadRecipient} maxLength={100} onChange={(event) => setUploadRecipient(event.target.value)} />
+                </label>
+                <label className="col-span-2 space-y-1">
+                  <span>Notes</span>
+                  <Input value={uploadNotes} maxLength={1000} onChange={(event) => setUploadNotes(event.target.value)} />
+                </label>
+              </fieldset>
+            </details>
+          )}
+          {!uploadStartDate && <p className="text-sm text-muted-foreground">Enter the event date to look up missed classes.</p>}
+          {!selectedCertId && <>
+          <details open={!uploadStartDate || (recordedSessions !== null && !matchingSessions.length)}>
+            <summary className="cursor-pointer text-sm text-muted-foreground">
+              {uploadStartDate
+                ? `Event date: ${uploadStartDate}${eventEndDate !== uploadStartDate ? ` to ${eventEndDate}` : ''}`
+                : 'Event dates'}
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-3">
+              <label className="space-y-1 text-sm">
+                <span>Event date</span>
+                <Input type="date" value={uploadStartDate} disabled={isSaving}
+                  onChange={(event) => {
+                    setUploadStartDate(event.target.value);
+                    setExcludedSessions([]);
+                  }} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span>End date (optional)</span>
+                <Input type="date" value={uploadEndDate} min={uploadStartDate} disabled={isSaving}
+                  onChange={(event) => {
+                    setUploadEndDate(event.target.value);
+                    setExcludedSessions([]);
+                  }} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span>Start time (optional)</span>
+                <Input type="time" value={uploadStartTime} disabled={isSaving}
+                  onChange={(event) => {
+                    setUploadStartTime(event.target.value);
+                    setExcludedSessions([]);
+                  }} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span>End time (optional)</span>
+                <Input type="time" value={uploadEndTime} disabled={isSaving}
+                  onChange={(event) => {
+                    setUploadEndTime(event.target.value);
+                    setExcludedSessions([]);
+                  }} />
+              </label>
+            </div>
+          </details>
+          </>}
+          {matchingSessions.length > 0 && (
+            <fieldset className="space-y-2" disabled={isSaving}>
+              <legend className="text-sm font-medium">Select missed classes</legend>
+              {matchingSessions.map((session) => (
+                <label key={session.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={!excludedSessions.includes(session.id)}
+                    onChange={(event) => setExcludedSessions(event.target.checked
+                      ? excludedSessions.filter((id) => id !== session.id)
+                      : [...excludedSessions, session.id])} />
+                  <span>{session.subjectName} / {format(parseISO(session.sessionDate), 'd MMM yyyy')} / Period {session.periodNumber}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {activeSemesterId && uploadStartDate && sessionLoadError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-sm text-destructive">{sessionLoadError}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => setSessionLoadAttempt((attempt) => attempt + 1)}>
+                Retry class lookup
+              </Button>
+            </div>
+          )}
+          {activeSemesterId && uploadStartDate && !sessionLoadError && !recordedSessions && <p role="status" className="text-sm text-muted-foreground">Finding missed classes...</p>}
+          {recordedSessions && uploadStartDate && !matchingSessions.length && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {eventEndDate < uploadStartDate
+                ? 'The end date must be on or after the event date.'
+                : 'No unlinked absences match these dates in this term.'}
+            </p>
+          )}
+        </div>
+      )}
+
+      {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+      <div className="form-actions">
+        <Button type="button" variant="outline" onClick={() => finishBatch(savedCount)}
+          disabled={isExtracting || isSaving || (inline && !queue.length && !uploadError)}>
+          {batchSize > 1 ? 'Stop batch' : 'Cancel'}
+        </Button>
+        {batchSize > 1 && <Button type="button" variant="ghost" disabled={isSaving || isExtracting} onClick={() => advance(false)}>Skip file</Button>}
+        <Button type="submit" disabled={!canSave}>
+          {isSaving ? 'Saving…' : selectedCertId ? 'Link absences' : queue.length > 1 ? 'Save and continue' : 'Save certificate'}
+        </Button>
+      </div>
+    </form>
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Vault Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-bold tracking-tight">Certification Vault & Claims</h2>
-            <Badge variant="outline" className="text-xs font-mono">
-              {activeSemester?.name || 'Current Term'}
-            </Badge>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-lg border bg-muted/40 p-0.5 text-xs">
-            <button
-              onClick={() => setActiveTab('claims')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                activeTab === 'claims'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Claims Ledger ({claims.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('certificates')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                activeTab === 'certificates'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Certificates ({certificates.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('provisional')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                activeTab === 'provisional'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Provisional Simulator
-            </button>
-          </div>
-
-          <Button
-            size="sm"
-            onClick={() => {
-              resetUploadForm();
-              setIsUploadOpen(true);
-            }}
-            className="gap-1.5 text-xs"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            Upload Certificate
-          </Button>
-        </div>
+    <div className="space-y-5">
+      <div className="page-header">
+        <h2 className="page-heading">Certificates</h2>
+        {certificates.length > 0 && <Button onClick={openUploadForm}>Upload certificates</Button>}
       </div>
+      {uploadNotice && <p role="status" className="text-sm font-medium text-teal-900">{uploadNotice}</p>}
+      {error && <div role="alert">{error} <Button variant="link" onClick={() => setRevision(n => n + 1)}>Retry</Button></div>}
+      {isLoading ? <p role="status">Loading certificates…</p> : inline ?
+        <section aria-label="Upload certificate" className="panel mx-auto max-w-xl sm:p-6">{uploadForm}</section> :
+        <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {certificates.map(cert => <div key={cert.id} className="min-w-0">
+            <CertificateCard cert={cert} linked={items.filter(i => i.certificateId === cert.id)}
+              onManage={action => { setManagementError(''); setManagement({ cert, action }); }}
+              updating={updating} onAttendance={setDay} onPoints={value => savePoints(cert.id, value)}
+              onLink={activeSemesterId && cert.startDate ? () => { openUploadForm(); selectCertificate(cert.id); } : undefined} />
+          </div>)}
+        </div>}
 
-      {/* TAB 1: CLAIMS LEDGER */}
-      {activeTab === 'claims' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-end">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                resetClaimForm();
-                setIsClaimModalOpen(true);
-              }}
-              className="gap-1.5 text-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New Attendance Claim
-            </Button>
-          </div>
-
-          {isLoading ? (
-            <div className="flex flex-col items-center justify-center py-16 space-y-2">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
-              <p className="text-xs text-muted-foreground">Loading attendance claims...</p>
-            </div>
-          ) : claims.length === 0 ? (
-            <Card className="text-center py-12">
-              <CardContent className="space-y-3">
-                <FileCheck2 className="w-10 h-10 text-muted-foreground mx-auto" />
-                <h3 className="font-semibold text-base">No attendance claims submitted</h3>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Upload an event certificate and submit an attendance recovery claim for classes missed due to
-                  competitions, medical leave, or college duties.
-                </p>
-                <Button size="sm" onClick={() => setIsClaimModalOpen(true)} className="gap-1.5 text-xs">
-                  <Plus className="w-3.5 h-3.5" /> Submit First Claim
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {claims.map((claim) => {
-                const cert = certificates.find((c) => c.id === claim.certificateId);
-                const isStudentReported = claim.status === 'student_reported_approved';
-                const isPending = claim.status === 'pending';
-
-                return (
-                  <Card key={claim.id} className="border transition-shadow hover:shadow-xs">
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <CardTitle className="text-base font-semibold">
-                            {cert ? cert.eventName : 'Attendance Recovery Claim'}
-                          </CardTitle>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            Submitted on {format(new Date(claim.createdAt), 'PPP')}
-                          </p>
-                        </div>
-                        {getStatusBadge(claim.status)}
-                      </div>
-                    </CardHeader>
-
-                    <CardContent className="space-y-3 text-xs">
-                      {claim.claimNotes && (
-                        <p className="text-muted-foreground bg-muted/30 p-2 rounded border">{claim.claimNotes}</p>
-                      )}
-
-                      {/* Status Governance Message */}
-                      {isStudentReported && (
-                        <div className="p-2 rounded bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-200 text-[11px] flex items-start gap-1.5">
-                          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-600" />
-                          <span>
-                            <strong>Provisional Credit:</strong> Approved for planning projections. Official institution
-                            verification pending.
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between pt-2 border-t">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleOpenClaimDetail(claim.id)}
-                          className="gap-1.5 text-xs"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> View Sessions & Audit Trail
-                        </Button>
-
-                        {isPending && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setClaimToUpdate(claim);
-                              setNewStatus('student_reported_approved');
-                              setStatusReason('');
-                              setStatusError(null);
-                              setIsStatusModalOpen(true);
-                            }}
-                            className="text-xs"
-                          >
-                            Update Status
-                          </Button>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 2: CERTIFICATES REPOSITORY */}
-      {activeTab === 'certificates' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-muted-foreground">
-              Uploaded document files are validated for signature/magic bytes and stored securely with tamper-resistant
-              access controls.
-            </p>
-            <Button
-              size="sm"
-              onClick={() => {
-                resetUploadForm();
-                setIsUploadOpen(true);
-              }}
-              className="gap-1.5 text-xs"
-            >
-              <Upload className="w-3.5 h-3.5" /> Upload Certificate
-            </Button>
-          </div>
-
-          {certificates.length === 0 ? (
-            <Card className="text-center py-12">
-              <CardContent className="space-y-3">
-                <FileText className="w-10 h-10 text-muted-foreground mx-auto" />
-                <h3 className="font-semibold text-base">No certificates in vault</h3>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Upload event participation certificates, seminar passes, or doctor notes (PDF, PNG, JPEG up to 5 MB).
-                </p>
-                <Button size="sm" onClick={() => setIsUploadOpen(true)} className="gap-1.5 text-xs">
-                  <Upload className="w-3.5 h-3.5" /> Upload First Document
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {certificates.map((cert) => (
-                <Card key={cert.id} className="border flex flex-col justify-between">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1">
-                        <CardTitle className="text-sm font-semibold leading-tight line-clamp-1">
-                          {cert.eventName}
-                        </CardTitle>
-                        {cert.organizer && (
-                          <p className="text-[11px] text-muted-foreground line-clamp-1">{cert.organizer}</p>
-                        )}
-                      </div>
-                      <Badge variant="outline" className="text-[10px] capitalize shrink-0 font-mono">
-                        {cert.coverageType.replace('_', ' ')}
-                      </Badge>
-                    </div>
-                  </CardHeader>
-
-                  <CardContent className="space-y-3 text-xs pt-0">
-                    <div className="bg-muted/30 p-2 rounded border space-y-1 text-[11px]">
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span>Event Date:</span>
-                        <span className="font-mono text-foreground font-medium">
-                          {cert.startDate || 'Date not specified'}
-                        </span>
-                      </div>
-                      {cert.startTime && cert.endTime && (
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span>Timing:</span>
-                          <span className="font-mono text-foreground font-medium">
-                            {cert.startTime} - {cert.endTime}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span>Document:</span>
-                        <span className="font-mono text-foreground truncate max-w-[140px]">
-                          {cert.documentOriginalName || 'document.pdf'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => window.open(`/api/vault/certificates/${cert.id}/document`, '_blank')}
-                        className="gap-1.5 text-xs"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> View File
-                      </Button>
-
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleDeleteCertificate(cert.id)}
-                        className="h-8 w-8 text-muted-foreground hover:text-rose-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: PROVISIONAL ATTENDANCE SIMULATOR */}
-      {activeTab === 'provisional' && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Provisional Attendance Credit Simulator</CardTitle>
-              <CardDescription>
-                Compare your official recorded attendance against provisional trajectories that incorporate your
-                student-reported certification claims.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="max-w-xs space-y-1.5">
-                <label className="text-xs font-medium">Select Subject to Simulate</label>
-                <select
-                  value={simSubjectId}
-                  onChange={(e) => {
-                    setSimSubjectId(e.target.value);
-                    fetchProvisionalSimulation(e.target.value);
-                  }}
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs"
-                >
-                  <option value="">-- Choose a Subject --</option>
-                  {activeSubjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code || s.type})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {isSimLoading ? (
-                <div className="py-8 flex items-center justify-center space-y-2">
-                  <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                </div>
-              ) : simSummary ? (
-                <div className="space-y-4 pt-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Official Attendance */}
-                    <Card className="border">
-                      <CardHeader className="pb-2">
-                        <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4 text-muted-foreground" /> Official Academic Attendance
-                        </CardTitle>
-                        <CardDescription className="text-xs">
-                          Actual conducted classes recorded in your database ledger.
-                        </CardDescription>
-                      </CardHeader>
-                      <CardContent className="space-y-2 text-xs">
-                        <div className="flex items-baseline justify-between border-b pb-2">
-                          <span className="text-muted-foreground">Official Percentage:</span>
-                          <span className="text-2xl font-bold font-mono text-foreground">
-                            {simSummary.official.percentage.toFixed(1)}%
-                          </span>
-                        </div>
-                        <p className="text-muted-foreground">
-                          Units: {simSummary.official.attendedUnits} attended / {simSummary.official.conductedUnits}{' '}
-                          conducted
-                        </p>
-                      </CardContent>
-                    </Card>
-
-                    {/* Provisional Attendance with Claims */}
-                    <Card className="border border-blue-200 dark:border-blue-900 bg-blue-50/20 dark:bg-blue-950/10">
-                      <CardHeader className="pb-2">
-                        <CardTitle className="text-sm font-semibold flex items-center gap-1.5 text-blue-800 dark:text-blue-300">
-                          <TrendingUp className="w-4 h-4 text-blue-600" /> Provisional With Approved Claims
-                        </CardTitle>
-                        <CardDescription className="text-xs">
-                          What-if projection assuming student-reported claims receive official institutional credit.
-                        </CardDescription>
-                      </CardHeader>
-                      <CardContent className="space-y-2 text-xs">
-                        <div className="flex items-baseline justify-between border-b pb-2">
-                          <span className="text-muted-foreground">Projected Percentage:</span>
-                          <span className="text-2xl font-bold font-mono text-blue-600 dark:text-blue-400">
-                            {simSummary.provisionalWithStudentReportedClaims.projectedPercentage.toFixed(1)}%
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span>Claimed Credits:</span>
-                          <span className="font-mono text-foreground font-semibold">
-                            +{simSummary.provisionalWithStudentReportedClaims.studentReportedUnits} units (
-                            +{simSummary.provisionalWithStudentReportedClaims.percentageGain.toFixed(1)}%)
-                          </span>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </div>
-
-                  <div className="p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded-lg text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2">
-                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600" />
-                    <span>{simSummary.provisionalWithStudentReportedClaims.notice}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-8 text-xs text-muted-foreground">
-                  Select a subject to calculate official vs. provisional recovery projections.
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* MODAL: UPLOAD CERTIFICATE */}
-      <Dialog open={isUploadOpen} onOpenChange={setIsUploadOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Upload Certificate Document</DialogTitle>
-            <DialogDescription>
-              Upload your event certificate, doctor note, or symposium pass (PDF, PNG, JPEG up to 5 MB).
-            </DialogDescription>
+      <Dialog open={!!management} onOpenChange={open => { if (!open && !updating) setManagement(null); }}>
+        {management && <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader className="pr-6">
+            <DialogTitle>{management.action === 'delete' ? 'Delete certificate?' : 'Edit certificate'}</DialogTitle>
+            <DialogDescription className="wrap-anywhere">{management.cert.eventName}</DialogDescription>
           </DialogHeader>
-
-          <form onSubmit={handleUploadCertificate} className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Event or Activity Name *</label>
-              <Input
-                placeholder="e.g. ACM ICPC Regional Contest, Sports Meet"
-                value={uploadEventName}
-                onChange={(e) => setUploadEventName(e.target.value)}
-                required
-                className="text-xs"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Organizer</label>
-                <Input
-                  placeholder="e.g. IEEE, State Sports Board"
-                  value={uploadOrganizer}
-                  onChange={(e) => setUploadOrganizer(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Recipient Name</label>
-                <Input
-                  placeholder="Student name on certificate"
-                  value={uploadRecipient}
-                  onChange={(e) => setUploadRecipient(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Event Start Date</label>
-                <Input
-                  type="date"
-                  value={uploadStartDate}
-                  onChange={(e) => setUploadStartDate(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Event End Date</label>
-                <Input
-                  type="date"
-                  value={uploadEndDate}
-                  onChange={(e) => setUploadEndDate(e.target.value)}
-                  min={uploadStartDate}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Start Time (If slot specific)</label>
-                <Input
-                  type="time"
-                  value={uploadStartTime}
-                  onChange={(e) => setUploadStartTime(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">End Time</label>
-                <Input
-                  type="time"
-                  value={uploadEndTime}
-                  onChange={(e) => setUploadEndTime(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Certificate Document File * (PDF, PNG, JPEG, WebP &le; 5MB)</label>
-              <Input
-                type="file"
-                accept="application/pdf,image/png,image/jpeg,image/webp"
-                onChange={handleFileChange}
-                required
-                className="text-xs cursor-pointer"
-              />
-              {selectedFile && (
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Selected: {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Notes / Wording Context</label>
-              <Input
-                placeholder="e.g. Full day seminar participation"
-                value={uploadNotes}
-                onChange={(e) => setUploadNotes(e.target.value)}
-                className="text-xs"
-              />
-            </div>
-
-            {uploadError && (
-              <p className="text-xs text-rose-600 bg-rose-50 p-2.5 rounded border border-rose-200">
-                {uploadError}
-              </p>
-            )}
-
-            <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => setIsUploadOpen(false)}>
-                Cancel
+          <form onSubmit={manageCertificate} className="space-y-4">
+            {management.action === 'dates' ? <>
+              <label className="block space-y-1 text-sm font-medium">Title
+                <Input name="eventName" required maxLength={200} defaultValue={management.cert.eventName} />
+              </label>
+              <label className="block space-y-1 text-sm font-medium">Event date
+                <Input name="startDate" type="date" required defaultValue={management.cert.startDate || ''} />
+              </label>
+              <label className="block space-y-1 text-sm font-medium">End date (optional)
+                <Input name="endDate" type="date" defaultValue={management.cert.endDate !== management.cert.startDate ? management.cert.endDate || '' : ''} />
+              </label>
+              <p className="text-sm text-muted-foreground">Leave the end date blank for a one-day event. Saving removes attendance links outside the new dates.</p>
+            </> : <p className="text-sm">This permanently removes the certificate, its activity points and linked attendance. Your original class records stay unchanged.</p>}
+            {managementError && <p className="text-sm text-destructive" role="alert">{managementError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" disabled={updating} onClick={() => setManagement(null)}>Cancel</Button>
+              <Button type="submit" variant={management.action === 'delete' ? 'destructive' : 'default'} disabled={updating}>
+                {management.action === 'delete' ? 'Delete certificate' : 'Save changes'}
               </Button>
-              <Button type="submit" size="sm" disabled={isUploading} className="gap-1.5">
-                {isUploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Upload to Vault
-              </Button>
-            </DialogFooter>
+            </div>
           </form>
-        </DialogContent>
+        </DialogContent>}
       </Dialog>
 
-      {/* MODAL: SUBMIT CLAIM */}
-      <Dialog open={isClaimModalOpen} onOpenChange={setIsClaimModalOpen}>
-        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Submit Attendance Recovery Claim</DialogTitle>
-            <DialogDescription>
-              Link an uploaded certificate to the specific missed class sessions you are seeking recovery credit for.
-            </DialogDescription>
+      <Dialog open={isUploadOpen} onOpenChange={(open) => {
+        if (!open && !isExtracting && !isSaving) finishBatch(savedCount);
+      }}>
+        <DialogContent className="max-h-[85dvh] gap-5 overflow-y-auto p-5 sm:max-w-xl sm:p-6 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:right-3">
+          <DialogHeader className="pr-8">
+            <DialogTitle className="text-lg leading-tight font-semibold sm:text-xl">{selectedCertId ? 'Link absences' : 'Upload certificates'}</DialogTitle>
+            <DialogDescription className="sr-only">Review event dates and link missed classes.</DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSubmitClaim} className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Supporting Certificate *</label>
-              <select
-                value={selectedCertId}
-                onChange={(e) => setSelectedCertId(e.target.value)}
-                required
-                className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs"
-              >
-                <option value="">-- Select Certificate from Vault --</option>
-                {certificates.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.eventName} ({c.startDate || 'Date unspecified'})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Reason / Description</label>
-              <Input
-                placeholder="e.g. Represented university in zonal badminton championship"
-                value={claimNotes}
-                onChange={(e) => setClaimNotes(e.target.value)}
-                className="text-xs"
-              />
-            </div>
-
-            {/* Dynamic Claim Items Sessions Table */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium">Covered Class Sessions ({claimSessions.length})</label>
-                <Button type="button" variant="outline" size="sm" onClick={addClaimItemRow} className="h-7 text-xs gap-1">
-                  <Plus className="w-3 h-3" /> Add Session Slot
-                </Button>
-              </div>
-
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {claimSessions.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-muted/40 p-2 rounded-lg border text-xs">
-                    <div className="col-span-5">
-                      <select
-                        value={row.subjectId}
-                        onChange={(e) => updateClaimItemRow(idx, 'subjectId', e.target.value)}
-                        required
-                        className="w-full h-8 rounded border border-input bg-background px-2 text-xs"
-                      >
-                        <option value="">-- Subject --</option>
-                        {activeSubjects.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="col-span-4">
-                      <Input
-                        type="date"
-                        value={row.sessionDate}
-                        onChange={(e) => updateClaimItemRow(idx, 'sessionDate', e.target.value)}
-                        required
-                        className="h-8 text-xs"
-                      />
-                    </div>
-
-                    <div className="col-span-2">
-                      <Input
-                        type="number"
-                        min={1}
-                        max={12}
-                        value={row.periodNumber}
-                        onChange={(e) => updateClaimItemRow(idx, 'periodNumber', Number(e.target.value))}
-                        placeholder="P#"
-                        className="h-8 text-xs font-mono"
-                        title="Period Slot Number"
-                      />
-                    </div>
-
-                    <div className="col-span-1 flex justify-end">
-                      {claimSessions.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeClaimItemRow(idx)}
-                          className="text-muted-foreground hover:text-rose-600 p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {claimError && (
-              <p className="text-xs text-rose-600 bg-rose-50 p-2.5 rounded border border-rose-200">
-                {claimError}
-              </p>
-            )}
-
-            <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => setIsClaimModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={isSubmittingClaim} className="gap-1.5">
-                {isSubmittingClaim && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Submit Claim
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* MODAL: CLAIM DETAILS & AUDIT TRAIL */}
-      <Dialog open={isDetailOpen} onOpenChange={setIsDetailOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Claim Details & Audit Trail</DialogTitle>
-            <DialogDescription>
-              Review all class sessions covered under this claim and the immutable status transition history.
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedClaimDetail && (
-            <div className="space-y-4 py-2 text-xs">
-              <div className="flex items-center justify-between border-b pb-2">
-                <span className="text-muted-foreground">Current Status:</span>
-                {getStatusBadge(selectedClaimDetail.status)}
-              </div>
-
-              {/* Covered Sessions */}
-              <div className="space-y-1.5">
-                <span className="font-semibold text-foreground">Covered Class Sessions:</span>
-                <div className="divide-y border rounded-lg max-h-40 overflow-y-auto">
-                  {selectedClaimDetail.items?.map((item) => {
-                    const sub = serverSubjects.find((s) => s.id === item.subjectId);
-                    return (
-                      <div key={item.id} className="p-2 flex items-center justify-between">
-                        <span className="font-medium">{sub?.name || 'Academic Subject'}</span>
-                        <span className="text-muted-foreground font-mono">
-                          {item.sessionDate} (Period #{item.periodNumber}) - {item.units} unit
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Immutable Audit Trail */}
-              <div className="space-y-1.5">
-                <span className="font-semibold text-foreground">Status Audit Trail:</span>
-                <div className="divide-y border rounded-lg max-h-40 overflow-y-auto">
-                  {selectedClaimDetail.auditTrail?.map((audit) => (
-                    <div key={audit.id} className="p-2 space-y-0.5">
-                      <div className="flex items-center justify-between font-mono text-[11px]">
-                        <span className="font-semibold capitalize text-foreground">{audit.newStatus}</span>
-                        <span className="text-muted-foreground">
-                          {format(new Date(audit.createdAt), 'yyyy-MM-dd HH:mm')}
-                        </span>
-                      </div>
-                      <p className="text-muted-foreground text-[11px]">
-                        By: <span className="capitalize">{audit.changedByRole}</span>
-                        {audit.reason && ` - ${audit.reason}`}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded bg-muted/40 border text-[11px] text-muted-foreground flex items-start gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary" />
-                <span>
-                  Official attendance modification is strictly restricted to institution-verified credentials.
-                  Students can self-report approvals for planning projections only.
-                </span>
-              </div>
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button size="sm" onClick={() => setIsDetailOpen(false)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* MODAL: UPDATE CLAIM STATUS */}
-      <Dialog open={isStatusModalOpen} onOpenChange={setIsStatusModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Update Claim Status</DialogTitle>
-            <DialogDescription>
-              Report faculty advisor acceptance or mark the claim rejected.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleUpdateStatus} className="space-y-4 py-2 text-xs">
-            <div className="space-y-1.5">
-              <label className="font-medium">Status Action *</label>
-              <select
-                value={newStatus}
-                onChange={(e) => setNewStatus(e.target.value as any)}
-                className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs"
-              >
-                <option value="student_reported_approved">
-                  Student-Reported Approval (For Provisional Simulation)
-                </option>
-                <option value="rejected">Mark Rejected</option>
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="font-medium">Reason or Note</label>
-              <Input
-                placeholder="e.g. Verbal confirmation from Head of Department"
-                value={statusReason}
-                onChange={(e) => setStatusReason(e.target.value)}
-                className="text-xs"
-              />
-            </div>
-
-            <div className="p-2.5 rounded bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200 text-[11px]">
-              <strong>Note:</strong> Marking approval here updates provisional planning figures. Official institutional
-              verification cannot be self-granted by students.
-            </div>
-
-            {statusError && (
-              <p className="text-xs text-rose-600 bg-rose-50 p-2.5 rounded border border-rose-200">
-                {statusError}
-              </p>
-            )}
-
-            <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => setIsStatusModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={isUpdatingStatus} className="gap-1.5">
-                {isUpdatingStatus && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm Status Change
-              </Button>
-            </DialogFooter>
-          </form>
+          {uploadForm}
         </DialogContent>
       </Dialog>
     </div>

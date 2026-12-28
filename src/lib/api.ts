@@ -10,7 +10,12 @@ export class ApiError extends Error {
   }
 }
 
+export const sessionInvalidatedEvent = 'attendwise:session-invalidated';
+let authRevision = 0;
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const isAuthRequest = endpoint.startsWith('/api/auth/');
+  const requestRevision = authRevision;
   const response = await fetch(endpoint, {
     ...options,
     headers: {
@@ -23,6 +28,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 401 && !isAuthRequest && requestRevision === authRevision) {
+      window.dispatchEvent(new Event(sessionInvalidatedEvent));
+    }
     let errorMsg = data?.error || `Request failed with status ${response.status}`;
     if (data?.details && typeof data.details === 'object' && Object.keys(data.details).length > 0) {
       const detailedIssues = Object.entries(data.details)
@@ -39,6 +47,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     throw new ApiError(errorMsg, response.status, data?.details);
   }
 
+  if (isAuthRequest && options.method === 'POST') authRevision += 1;
   return data as T;
 }
 

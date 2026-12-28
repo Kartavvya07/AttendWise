@@ -5,6 +5,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  optimizeDeps: { include: ['csv-parse/browser/esm/sync', 'exceljs'] },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, '.'),

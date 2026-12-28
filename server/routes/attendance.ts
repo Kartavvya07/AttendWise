@@ -1,6 +1,7 @@
+import { attendanceToday } from '../../lib/attendanceDate.js';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { eq, and, desc, inArray, or, sql, ne } from 'drizzle-orm';
+import { eq, and, desc, inArray, or, sql, ne, lte, isNull } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   subjects,
@@ -10,7 +11,7 @@ import {
   semesters,
 } from '../db/schema/index.js';
 import { requireAuth } from '../middleware/auth.js';
-import { computeSubjectAttendance } from '../services/attendance.service.js';
+import { computeSubjectAttendance, afterLastWorkingDay } from '../services/attendance.service.js';
 
 export const attendanceRouter = Router();
 
@@ -49,6 +50,11 @@ const updateSubjectSchema = z
     requiredThreshold: z.coerce.number().min(1).max(100).optional(),
     personalTarget: z.coerce.number().min(1).max(100).optional().nullable(),
     unitWeight: z.coerce.number().int().min(1).max(10).optional(),
+    expectedClasses: z.number().int().positive().max(10000).nullable().optional(),
+    checkpointEstimate: z.object({
+      date: z.iso.date(),
+      total: z.number().int().positive().max(10000),
+    }).nullable().optional(),
     instructor: z.string().trim().max(100).optional().nullable(),
     room: z.string().trim().max(50).optional().nullable(),
   })
@@ -76,7 +82,7 @@ const createBaselineSchema = z.object({
     'historical_reconstruction',
     'start_from_today',
   ]),
-  effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+  effectiveDate: z.iso.date().refine(date => date <= attendanceToday(), 'Cannot use a future baseline.'),
   attendedUnits: z.coerce.number().int().min(0).optional(),
   conductedUnits: z.coerce.number().int().min(0).optional(),
   reportedPercentage: z.coerce.number().min(0).max(100).optional(),
@@ -87,7 +93,7 @@ const createBaselineSchema = z.object({
 
 const logSessionSchema = z.object({
   subjectId: z.string().uuid(),
-  sessionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+  sessionDate: z.iso.date().refine(date => date <= attendanceToday(), 'Cannot record future attendance.'),
   periodNumber: z.coerce.number().int().min(1).max(20).default(1),
   status: z.enum(['scheduled', 'conducted', 'cancelled']).default('conducted'),
   outcome: z.enum(['attended', 'absent', 'cancelled', 'unknown']).default('attended'),
@@ -111,6 +117,22 @@ const correctSessionSchema = z.object({
 /* -------------------------------------------------------------------------- */
 /* Subject Endpoints                                                          */
 /* -------------------------------------------------------------------------- */
+
+// One statement updates the entire active list, independent of UI filters.
+attendanceRouter.patch('/subjects/requirement', async (req: Request, res: Response) => {
+  const parsed = z.object({
+    semesterId: z.string().uuid(),
+    requiredThreshold: z.number().min(1).max(100),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Enter a percentage from 1 to 100.' });
+  const {semesterId, requiredThreshold} = parsed.data;
+  const updated = await db.update(subjects).set({
+    requiredThreshold: requiredThreshold.toFixed(2), personalTarget: null, updatedAt: new Date(),
+  }).where(and(eq(subjects.userId, req.user!.id), eq(subjects.semesterId, semesterId),
+    eq(subjects.isArchived, false))).returning({id: subjects.id});
+  if (!updated.length) return res.status(404).json({error: 'No active subjects found in this semester.'});
+  return res.json({count: updated.length});
+});
 
 /**
  * GET /api/subjects - List subjects for user (optionally filtered by semester and archival status)
@@ -354,6 +376,8 @@ attendanceRouter.put('/subjects/:id', async (req: Request, res: Response) => {
     if (data.personalTarget !== undefined)
       updatePayload.personalTarget = data.personalTarget ? data.personalTarget.toFixed(2) : null;
     if (data.unitWeight !== undefined) updatePayload.unitWeight = data.unitWeight;
+    if (data.expectedClasses !== undefined) updatePayload.expectedClasses = data.expectedClasses;
+    if (data.checkpointEstimate !== undefined) updatePayload.checkpointEstimate = data.checkpointEstimate;
     if (data.instructor !== undefined)
       updatePayload.instructor = data.instructor ? data.instructor.trim() : null;
     if (data.room !== undefined) updatePayload.room = data.room ? data.room.trim() : null;
@@ -568,6 +592,10 @@ attendanceRouter.post('/subjects/:subjectId/baselines', async (req: Request, res
       return res.status(404).json({ error: 'Subject not found' });
     }
 
+    if (await afterLastWorkingDay(subjectId, req.user!.id, data.effectiveDate)) {
+      return res.status(400).json({ error: 'Attendance tracking ends on the last working day.' });
+    }
+
     const [newBaseline] = await db
       .insert(attendanceBaselines)
       .values({
@@ -639,8 +667,9 @@ attendanceRouter.get('/sessions', async (req: Request, res: Response) => {
         updatedAt: classSessions.updatedAt,
       })
       .from(classSessions)
-      .leftJoin(subjects, eq(classSessions.subjectId, subjects.id))
-      .where(and(...conditions))
+      .innerJoin(subjects, eq(classSessions.subjectId, subjects.id))
+      .innerJoin(semesters, eq(subjects.semesterId, semesters.id))
+      .where(and(...conditions, lte(classSessions.sessionDate, attendanceToday()), or(isNull(semesters.lastWorkingDay), lte(classSessions.sessionDate, semesters.lastWorkingDay))))
       .orderBy(desc(classSessions.sessionDate), desc(classSessions.periodNumber));
 
     return res.status(200).json({ sessions: sessionsList });
@@ -700,6 +729,10 @@ attendanceRouter.post('/sessions', async (req: Request, res: Response) => {
 
     if (!subject) {
       return res.status(404).json({ error: 'Subject not found' });
+    }
+
+    if (await afterLastWorkingDay(data.subjectId, req.user!.id, data.sessionDate)) {
+      return res.status(400).json({ error: 'Attendance tracking ends on the last working day.' });
     }
 
     const units = data.units || subject.unitWeight;
@@ -798,6 +831,11 @@ attendanceRouter.post('/sessions/:id/correct', async (req: Request, res: Respons
 
     if (!existing) {
       return res.status(404).json({ error: 'Session not found' });
+    }
+
+    if (existing.sessionDate > attendanceToday()) return res.status(400).json({ error: 'Cannot correct future attendance.' });
+    if (await afterLastWorkingDay(existing.subjectId, req.user!.id, existing.sessionDate)) {
+      return res.status(400).json({ error: 'Attendance tracking ends on the last working day.' });
     }
 
     const previousOutcome = existing.outcome;

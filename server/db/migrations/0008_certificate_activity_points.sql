@@ -1,0 +1,1 @@
+ALTER TABLE "certificates" ADD COLUMN "activity_points" numeric(10, 2);

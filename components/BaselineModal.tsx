@@ -1,3 +1,6 @@
+import { attendanceToday } from '@/lib/attendanceDate';
+import { useAttendance } from '@/lib/useAttendance';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { useState } from 'react';
 import type React from 'react';
 import { ShieldCheck, Calendar, X, Loader2, AlertTriangle, CheckCircle2, History, Clock } from 'lucide-react';
@@ -45,7 +48,7 @@ const METHODS: Array<{
   },
   {
     id: 'historical_reconstruction',
-    label: 'Historical Reconstruction',
+    label: 'Class history',
     desc: 'Entering past classes estimated from notes or timetable records.',
     badge: 'Estimated',
     badgeClass: 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
@@ -68,12 +71,14 @@ export function BaselineModal({
   onClose,
   onBaselineSaved,
 }: Props) {
-  const today = new Date().toISOString().slice(0, 10);
+  const { activeSemester } = useAttendance();
+  const cutoff = activeSemester?.lastWorkingDay;
+  const today = attendanceToday();
   const [method, setMethod] = useState<BaselineMethod>('exact_counts');
   const [attended, setAttended] = useState('');
   const [conducted, setConducted] = useState('');
   const [percentage, setPercentage] = useState('');
-  const [effectiveDate, setEffectiveDate] = useState(today);
+  const [effectiveDate, setEffectiveDate] = useState(cutoff && today > cutoff ? cutoff : today);
   const [sourceType, setSourceType] = useState<'manual_entry' | 'portal_import' | 'estimate'>('manual_entry');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -157,21 +162,15 @@ export function BaselineModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-background border rounded-xl shadow-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between p-5 border-b sticky top-0 bg-background/95 backdrop-blur z-10">
-          <div>
-            <h2 className="text-lg font-bold tracking-tight">Set Attendance Baseline</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">Subject: {subjectName}</p>
-          </div>
-          <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full">
-            <X className="w-4 h-4" />
-          </Button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
+    <Dialog open={isOpen} onOpenChange={open => { if (!open && !isSubmitting) onClose(); }}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Set Attendance Baseline</DialogTitle>
+          <p className="text-sm text-muted-foreground">{subjectName}</p>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="p-3 text-xs bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-lg flex items-center gap-2">
+            <div role="alert" className="p-3 text-sm bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-lg flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -180,14 +179,14 @@ export function BaselineModal({
           {/* Baseline method selector cards */}
           <div className="space-y-2">
             <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Choose Onboarding Method
+              Starting attendance
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {METHODS.map((m) => {
                 const isSelected = method === m.id;
                 const Icon = m.icon;
                 return (
-                  <div
+                  <button type="button" aria-pressed={isSelected}
                     key={m.id}
                     onClick={() => {
                       setMethod(m.id);
@@ -195,23 +194,23 @@ export function BaselineModal({
                     }}
                     className={`cursor-pointer border rounded-lg p-3.5 transition-all text-left flex flex-col justify-between ${
                       isSelected
-                        ? 'border-primary bg-primary/5 shadow-sm ring-1 ring-primary'
+                        ? 'border-teal-800 bg-secondary'
                         : 'border-border hover:border-muted-foreground/30 hover:bg-muted/30'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <div className="flex items-center gap-2 font-semibold text-sm">
-                          <Icon className={`w-4 h-4 ${isSelected ? 'text-primary' : 'text-muted-foreground'}`} />
+                    <span>
+                      <span className="flex items-center justify-between mb-1.5">
+                        <span className="flex items-center gap-2 font-semibold text-sm">
+                          <Icon className={`w-4 h-4 ${isSelected ? 'text-teal-900' : 'text-muted-foreground'}`} />
                           <span>{m.label}</span>
-                        </div>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${m.badgeClass}`}>
+                        </span>
+                        <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${m.badgeClass}`}>
                           {m.badge}
                         </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">{m.desc}</p>
-                    </div>
-                  </div>
+                      </span>
+                      <span className="text-xs text-muted-foreground leading-relaxed">{m.desc}</span>
+                    </span>
+                  </button>
                 );
               })}
             </div>
@@ -219,12 +218,12 @@ export function BaselineModal({
 
           {/* Conditional Input Fields */}
           {(method === 'exact_counts' || method === 'historical_reconstruction') && (
-            <div className="grid grid-cols-2 gap-4 bg-muted/20 p-4 rounded-lg border">
+            <div className="field-grid">
               <div>
-                <label className="text-xs font-medium text-foreground block mb-1">
+                <label htmlFor="Baseline-0" className="text-xs font-medium text-foreground block mb-1">
                   Classes Attended *
                 </label>
-                <input
+                <input id="Baseline-0"
                   type="number"
                   min="0"
                   step="1"
@@ -236,10 +235,10 @@ export function BaselineModal({
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-foreground block mb-1">
+                <label htmlFor="Baseline-1" className="text-xs font-medium text-foreground block mb-1">
                   Total Conducted *
                 </label>
-                <input
+                <input id="Baseline-1"
                   type="number"
                   min="1"
                   step="1"
@@ -294,25 +293,25 @@ export function BaselineModal({
           {/* Effective Date & Source */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
+              <label htmlFor="Baseline-2" className="text-xs font-medium text-foreground block mb-1">
                 Effective / Valid Through Date *
               </label>
-              <input
-                type="date"
+              <input id="Baseline-2"
+                type="date" max={cutoff && cutoff < today ? cutoff : today}
                 required
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-md border bg-background focus:outline-none focus:ring-2 focus:ring-primary"
               />
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-xs text-muted-foreground mt-1">
                 Classes on or before this date will not be double-counted.
               </p>
             </div>
             <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
+              <label htmlFor="Baseline-3" className="text-xs font-medium text-foreground block mb-1">
                 Source Type
               </label>
-              <select
+              <select id="Baseline-3"
                 value={sourceType}
                 onChange={(e) => setSourceType(e.target.value as any)}
                 className="w-full px-3 py-2 text-sm rounded-md border bg-background focus:outline-none focus:ring-2 focus:ring-primary"
@@ -326,10 +325,10 @@ export function BaselineModal({
 
           {/* Notes */}
           <div>
-            <label className="text-xs font-medium text-foreground block mb-1">
+            <label htmlFor="Baseline-4" className="text-xs font-medium text-foreground block mb-1">
               Notes (Optional)
             </label>
-            <input
+            <input id="Baseline-4"
               type="text"
               placeholder="e.g. Verified against ERP portal on 25 Oct"
               value={notes}
@@ -339,7 +338,7 @@ export function BaselineModal({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t">
+          <div className="form-actions">
             <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
               Cancel
             </Button>
@@ -349,7 +348,7 @@ export function BaselineModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

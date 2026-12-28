@@ -20,20 +20,30 @@ AttendWise is a student-centric attendance planning and certificates management 
 ### Prerequisites
 - Node.js >= 20.x
 - PostgreSQL server running locally or accessible via network (e.g. port 5432)
+- Python 3.10+ for local certificate extraction
 
 ### 1. Configure Environment
 Copy `.env.example` to `.env`:
 ```bash
 cp .env.example .env
 ```
-Ensure `DATABASE_URL` matches your local PostgreSQL connection credentials:
+Set your local PostgreSQL credentials and generate a unique session secret with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))`.
 ```env
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/attendwise"
+DATABASE_URL="postgresql://YOUR_USER:YOUR_PASSWORD@localhost:5432/attendwise"
 PORT=5000
 NODE_ENV=development
 CLIENT_ORIGIN="http://localhost:3000"
-SESSION_SECRET="attendwise-local-development-session-secret-change-in-production"
+SESSION_SECRET="REPLACE_WITH_A_UNIQUE_RANDOM_VALUE"
 ```
+
+Install the Python dependencies if you plan to use local certificate extraction:
+```bash
+python -m pip install -r server/scripts/requirements.txt
+```
+
+For hosted extraction, create a [Gemini API key](https://aistudio.google.com/app/apikey), save it as `GEMINI_API_KEY` in the server's `.env`, and restart the server. AttendWise sends certificate PDFs and images directly to Google's Gemini 3.5 Flash-Lite API. Without the key, AttendWise uses local extraction. Keep the key in the server environment.
+
+Google sign-in is optional. Create a Google OAuth 2.0 Web client, allow your app's JavaScript origin, and set its client ID in both `GOOGLE_CLIENT_ID` and `VITE_GOOGLE_CLIENT_ID` in `.env`.
 
 ### 2. Run Database Migrations
 Apply versioned migrations to the target database:

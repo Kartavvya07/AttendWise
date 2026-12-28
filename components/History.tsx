@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import {
   Trash2,
   Calendar,
@@ -59,13 +59,6 @@ export function History() {
     if (found?.name && !isUuid(found.name)) return found.name;
     if (log.subjectId && !isUuid(log.subjectId)) return log.subjectId;
     return 'Archived Subject';
-  };
-
-  const getSubjectCode = (log: AttendanceLog) => {
-    if (log.subjectCode && !isUuid(log.subjectCode)) return log.subjectCode;
-    const found = allSubjects.find((s) => s.id === log.subjectId);
-    const code = (found as any)?.code;
-    return code && !isUuid(code) ? code : null;
   };
 
   // Filter logs
@@ -130,7 +123,7 @@ export function History() {
       {/* Header and Filter Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">Attendance History & Corrections</h2>
+          <h2 className="page-heading">Attendance History & Corrections</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
             Official recorded attendance ledger with immutable audit trail and historical correction controls.
           </p>
@@ -177,14 +170,14 @@ export function History() {
       </div>
 
       {filteredLogs.length === 0 ? (
-        <Card className="bg-muted/30 border-dashed">
+        <Card className="bg-muted/30 border-solid">
           <CardContent className="flex flex-col items-center justify-center p-12 text-center">
             <Calendar className="w-10 h-10 text-muted-foreground/60 mb-3" />
             <h3 className="text-lg font-semibold mb-1">No Attendance Records Found</h3>
             <p className="text-xs text-muted-foreground max-w-sm">
               {logs.length > 0
                 ? 'No sessions match your selected filter criteria. Try resetting the filters.'
-                : 'Log attendance for your classes in the Today or Timetable tab to build your verified record.'}
+                : 'Log attendance for your classes in the Dashboard to build your verified record.'}
             </p>
           </CardContent>
         </Card>
@@ -193,26 +186,21 @@ export function History() {
           <div className="space-y-2.5">
             {filteredLogs.map((log) => {
               const subjectName = getSubjectDisplay(log);
-              const subjectCode = getSubjectCode(log);
+
               const periodNumber = log.periodNumber;
 
               return (
-                <Card key={log.id} className="hover:border-primary/40 transition-colors shadow-xs">
+                <Card key={log.id} className="interactive-card shadow-xs">
                   <CardContent className="p-3.5 sm:p-4 flex items-center justify-between gap-4">
                     <div className="space-y-1 flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs text-muted-foreground flex items-center gap-1 font-mono">
+                        <span className="text-xs text-muted-foreground flex items-center gap-1 tabular-nums">
                           <Calendar className="w-3.5 h-3.5" />
-                          {format(new Date(log.date), 'EEEE, MMM d, yyyy')}
+                          {format(parseISO(log.date), 'd MMM yyyy')}
                         </span>
                         {periodNumber !== undefined && (
-                          <span className="inline-flex items-center text-[10px] font-medium text-primary bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20">
+                          <span className="inline-flex items-center text-xs font-medium text-primary bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20">
                             Period #{periodNumber}
-                          </span>
-                        )}
-                        {subjectCode && (
-                          <span className="inline-flex items-center text-[10px] font-mono font-medium text-muted-foreground bg-muted px-1.5 py-0.5 rounded border">
-                            {subjectCode}
                           </span>
                         )}
                       </div>
@@ -280,8 +268,8 @@ export function History() {
             <form onSubmit={handleSaveCorrection} className="space-y-4 py-2 text-xs">
               <div className="bg-muted/40 p-2.5 rounded-lg border space-y-1">
                 <p className="font-semibold text-sm text-foreground">{getSubjectDisplay(correctingLog)}</p>
-                <p className="text-muted-foreground font-mono">
-                  {format(new Date(correctingLog.date), 'EEEE, MMMM d, yyyy')}
+                <p className="text-muted-foreground tabular-nums">
+                  {format(parseISO(correctingLog.date), 'd MMM yyyy')}
                   {correctingLog.periodNumber && ` (Period #${correctingLog.periodNumber})`}
                 </p>
               </div>

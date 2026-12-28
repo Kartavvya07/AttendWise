@@ -30,6 +30,11 @@ export async function isDateSuppressed(
   semesterId: string,
   dateStr: string
 ): Promise<{ suppressed: boolean; reason?: string; type?: string }> {
+  const [semester] = await db.select({ cutoff: semesters.lastWorkingDay }).from(semesters)
+    .where(and(eq(semesters.id, semesterId), eq(semesters.userId, userId)));
+  if (semester?.cutoff && dateStr > semester.cutoff) {
+    return { suppressed: true, reason: 'After the last working day', type: 'semester_ended' };
+  }
   const [event] = await db
     .select()
     .from(calendarEvents)

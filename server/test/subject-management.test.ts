@@ -49,6 +49,26 @@ describe('Workstream 1: Subject Management & Archival Integration Tests', () => 
     await pool.end();
   });
 
+  it('keeps budget settings scoped to the owner, period and subject', async () => {
+    const semester = (await request(app).get('/api/semesters').set('Cookie', cookie1)).body.semesters[0];
+    expect(semester.nextCheckpoint).toBeNull();
+    const date = semester.endDate;
+    const patch = (nextCheckpoint: string | null) => request(app).patch('/api/semesters/' + semester.id)
+      .set('Cookie', cookie1).send({ nextCheckpoint });
+    await patch('2000-01-01').expect(400);
+    expect((await patch(date)).body.semester.nextCheckpoint).toBe(date);
+    const created = await request(app).post('/api/subjects').set('Cookie', cookie1)
+      .send({ semesterId: semester.id, name: 'Budget lab', unitWeight: 2 }).expect(201);
+    const path = '/api/subjects/' + created.body.subject.id;
+    const totals = { expectedClasses: 60, checkpointEstimate: { date, total: 12 } };
+    await request(app).put(path).set('Cookie', cookie2).send(totals).expect(404);
+    await request(app).put(path).set('Cookie', cookie1).send({expectedClasses: -1}).expect(400);
+    await request(app).put(path).set('Cookie', cookie1).send(totals).expect(200);
+    const stats = await request(app).get(path + '/stats').set('Cookie', cookie1).expect(200);
+    expect(stats.body.subject).toMatchObject(totals);
+    await patch(null).expect(200);
+  });
+
   describe('Subject Creation & Validation', () => {
     it('creates subject with full valid fields', async () => {
       const res = await request(app)
@@ -330,6 +350,24 @@ describe('Workstream 1: Subject Management & Archival Integration Tests', () => 
         .set('Cookie', cookie2);
       expect(res2.status).toBe(404);
     });
+  });
+
+  it('sets one requirement across active subjects only for the semester owner', async () => {
+    const create = async (name: string) => (await request(app).post('/api/subjects').set('Cookie', cookie1)
+      .send({semesterId: semester1Id, name, type: 'Theory', requiredThreshold: 75})).body.subject.id;
+    const first = await create('Batch first');
+    const second = await create('Batch second');
+    const archived = await create('Batch archived');
+    await request(app).patch('/api/subjects/' + archived + '/archive').set('Cookie', cookie1).expect(200);
+    const apply = (cookie: string, requiredThreshold: number) => request(app).patch('/api/subjects/requirement')
+      .set('Cookie', cookie).send({semesterId: semester1Id, requiredThreshold});
+    await apply(cookie2, 85).expect(404);
+    await apply(cookie1, 101).expect(400);
+    await apply(cookie1, 85).expect(200);
+    for (const id of [first, second, archived]) {
+      const [row] = await db.select().from(subjects).where(eq(subjects.id, id));
+      expect(Number(row.requiredThreshold)).toBe(id === archived ? 75 : 85);
+    }
   });
 });
 

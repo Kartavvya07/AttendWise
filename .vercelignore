@@ -1,0 +1,4 @@
+.env*
+uploads/
+docs/
+attendance.csv

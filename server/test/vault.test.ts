@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../app.js';
+import { env } from '../config/env.js';
 import { pool, db } from '../db/client.js';
 import { detectCoverageType } from '../services/vault.service.js';
 import { SESSION_COOKIE_NAME } from '../lib/auth.js';
@@ -257,10 +258,180 @@ describe('Workstream 6: Certification Vault & Governance Integration Tests', () 
     });
   });
 
+  it('extracts certificate image metadata through the configured Gemini model', async () => {
+    const previousKey = env.GEMINI_API_KEY;
+    env.GEMINI_API_KEY = 'test-key';
+    const metadata = { eventName: 'Robotics workshop', activityPoints: 2.5, startDate: '2026-12-15', endDate: null };
+    const provider = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(metadata) }] } }],
+    }));
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLBsAAAAASUVORK5CYII=';
+    try {
+      const res = await request(app)
+        .post('/api/vault/certificates/extract')
+        .set('Cookie', cookieA)
+        .send({ mimeType: 'image/png', fileBase64: image });
+
+      expect(res.status).toBe(200);
+      expect(res.body.metadata).toEqual(metadata);
+      expect(provider).toHaveBeenCalledOnce();
+      const [url, options] = provider.mock.calls[0];
+      expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+      expect(options?.headers).toMatchObject({ 'x-goog-api-key': 'test-key' });
+      expect(JSON.parse(options?.body as string)).toMatchObject({
+        contents: [{
+          role: 'user',
+          parts: [{ text: 'Extract the certificate metadata.' }, {
+            inlineData: { mimeType: 'image/png', data: image.split(',')[1] },
+          }],
+        }],
+        generationConfig: { responseMimeType: 'application/json' },
+      });
+      provider.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      const limited = await request(app)
+        .post('/api/vault/certificates/extract')
+        .set('Cookie', cookieA)
+        .send({ mimeType: 'image/png', fileBase64: image });
+      expect(limited.status).toBe(429);
+      expect(limited.body.error).toContain('Gemini is rate-limited');
+    } finally {
+      provider.mockRestore();
+      env.GEMINI_API_KEY = previousKey;
+    }
+  });
+
   describe('Document Security, Upload & Authenticated Retrieval', () => {
     let uploadedCertId: string;
     const samplePdfContent = '%PDF-1.4 sample certificate document binary stream content';
     const sampleBase64 = Buffer.from(samplePdfContent).toString('base64');
+
+    it('checks renamed documents and repeated events atomically per account', async () => {
+      const body = {
+        eventName: 'Trivia Clash', startDate: '2026-10-01', activityPoints: 3,
+        fileName: 'event.pdf', mimeType: 'application/pdf', fileBase64: Buffer.from('%PDF-1.4 trivia').toString('base64'),
+      };
+      const upload = (changes = {}, cookie = cookieA) => request(app).post('/api/vault/certificates/upload')
+        .set('Cookie', cookie).send({ ...body, ...changes });
+      const points = async () => (await request(app).get('/api/vault/activity-points').set('Cookie', cookieA)).body.total;
+      const before = await points();
+      const results = await Promise.all([upload(), upload({ fileName: 'copy.pdf' })]);
+      expect(results.map(r => r.status).sort()).toEqual([201, 409]);
+      await upload({ eventName: 'Other title', fileName: 'renamed.pdf' }).expect(409);
+      await request(app).post('/api/vault/certificates/extract').set('Cookie', cookieA)
+        .send({ mimeType: body.mimeType, fileBase64: body.fileBase64 }).expect(409);
+      const alternate = { eventName: 'TRIVIA-clash!', fileName: 'award.pdf',
+        fileBase64: Buffer.from('%PDF-1.4 second scan').toString('base64') };
+      await upload(alternate).expect(409);
+      await upload({ ...alternate, startDate: null }).expect(409);
+      await upload({ ...alternate, startDate: '2026-09-30', endDate: '2026-10-02' }).expect(409);
+      expect(await points()).toBe(before + 3);
+      await upload({ ...alternate, startDate: '2026-10-20' }).expect(201);
+      await upload({}, cookieB).expect(201);
+    });
+
+    it('files a pending claim for selected eligible absences when saving a certificate', async () => {
+      const date = '2026-11-18';
+      const recordSession = async (periodNumber: number, outcome: string, startTime: string, endTime: string) => {
+        const res = await request(app).post('/api/sessions').set('Cookie', cookieA)
+          .send({ subjectId, sessionDate: date, periodNumber, status: 'conducted', outcome, startTime, endTime });
+        expect(res.status).toBe(201);
+        return res.body.session.id;
+      };
+      const missed = await recordSession(1, 'absent', '10:00', '10:50');
+      const attended = await recordSession(2, 'attended', '11:00', '11:50');
+      const outsideEvent = await recordSession(3, 'absent', '13:00', '13:50');
+      await recordSession(4, 'absent', '12:00', '12:50');
+      const upload = () => request(app).post('/api/vault/certificates/upload').set('Cookie', cookieA)
+        .send({
+          eventName: 'Engineering Workshop',
+          startDate: date,
+          startTime: '10:00',
+          endTime: '13:00',
+          fileName: 'workshop.pdf',
+          mimeType: 'application/pdf',
+          fileBase64: Buffer.from(samplePdfContent + ' workshop').toString('base64'),
+          attendance: { semesterId: semesterAId, sessionIds: [missed, attended, outsideEvent] },
+        });
+
+      const saved = await upload();
+      expect(saved.status).toBe(201);
+      expect(saved.body.claim).toMatchObject({ status: 'pending', certificateId: saved.body.certificate.id });
+      expect(saved.body.claimedDates).toEqual([date]);
+      const details = await request(app).get(`/api/vault/claims/${saved.body.claim.id}`).set('Cookie', cookieA);
+      expect(details.body.items).toMatchObject([{ sessionDate: date, periodNumber: 1 }]);
+
+      const repeated = await upload();
+      expect(repeated.status).toBe(409);
+      expect(repeated.body.error).toContain('Engineering Workshop');
+      const endpoint = '/api/vault/certificates/' + saved.body.certificate.id + '/attendance';
+      const readDay = async () => (await request(app).get('/api/vault/attendance')
+        .query({ semesterId: semesterAId }).set('Cookie', cookieA)).body.items.find((i: any) => i.sessionId === missed);
+      const change = (cookie: string, status: string) => request(app).patch(endpoint).set('Cookie', cookie)
+        .send({ semesterId: semesterAId, date, status });
+      expect(await readDay()).toMatchObject({ status: 'pending' });
+      expect((await change(cookieB, 'granted')).status).toBe(404);
+      expect((await change(cookieA, 'granted')).status).toBe(200);
+      expect(await readDay()).toMatchObject({ status: 'student_reported_approved' });
+      expect((await change(cookieA, 'pending')).status).toBe(200);
+      expect(await readDay()).toMatchObject({ status: 'pending' });
+    });
+
+    it('links later absences and grants dates independently on one certificate', async () => {
+      const dates = ['2026-11-19', '2026-11-20'];
+      const cert = await request(app).post('/api/vault/certificates/upload').set('Cookie', cookieA)
+        .send({ eventName: 'Festival', startDate: dates[0], endDate: dates[1],
+          fileName: 'festival.pdf', mimeType: 'application/pdf', fileBase64: Buffer.from(samplePdfContent + ' festival').toString('base64') });
+      expect(cert.status).toBe(201);
+      const path = '/api/vault/certificates/' + cert.body.certificate.id + '/attendance';
+      const sessionIds = [];
+      for (const sessionDate of dates) {
+        const saved = await request(app).post('/api/sessions').set('Cookie', cookieA)
+          .send({ subjectId, sessionDate, periodNumber: 1, status: 'conducted', outcome: 'absent' });
+        expect(saved.status).toBe(201);
+        sessionIds.push(saved.body.session.id);
+      }
+      const linked = await request(app).post(path).set('Cookie', cookieA).send({ semesterId: semesterAId, sessionIds });
+      expect(linked.body.claimedDates).toEqual(dates);
+      await request(app).patch(path).set('Cookie', cookieA)
+        .send({ semesterId: semesterAId, date: dates[1], status: 'granted' }).expect(200);
+      const response = await request(app).get('/api/vault/attendance').query({ semesterId: semesterAId }).set('Cookie', cookieA);
+      expect(response.body.items.filter((item: any) => item.certificateId === cert.body.certificate.id))
+        .toMatchObject([{ date: dates[0], status: 'pending' }, { date: dates[1], status: 'student_reported_approved' }]);
+    });
+
+    it('counts points once per certificate and lets an owner grant just one subject on a day', async () => {
+      const total = async (cookie: string) => (await request(app).get('/api/vault/activity-points').set('Cookie', cookie)).body.total;
+      const before = await total(cookieA);
+      const other = await total(cookieB);
+      const date = '2026-11-22';
+      const second = await request(app).post('/api/subjects').set('Cookie', cookieA)
+        .send({semesterId: semesterAId, name: 'Logic', requiredThreshold: 75});
+      const sessionIds = [];
+      for (const id of [subjectId, second.body.subject.id]) {
+        const record = await request(app).post('/api/sessions').set('Cookie', cookieA)
+          .send({subjectId: id, sessionDate: date, status: 'conducted', outcome: 'absent'});
+        sessionIds.push(record.body.session.id);
+      }
+      const saved = await request(app).post('/api/vault/certificates/upload').set('Cookie', cookieA)
+        .send({eventName: 'Science fair', startDate: date, fileName: 'fair.pdf', mimeType: 'application/pdf',
+          fileBase64: Buffer.from(samplePdfContent + ' fair').toString('base64'), activityPoints: 2.5, attendance: {semesterId: semesterAId, sessionIds}}).expect(201);
+      const path = '/api/vault/certificates/' + saved.body.certificate.id;
+      expect(await total(cookieA)).toBe(before + 2.5);
+      expect(await total(cookieB)).toBe(other);
+      await request(app).patch(path + '/points').set('Cookie', cookieB).send({activityPoints: 4}).expect(404);
+      await request(app).patch(path + '/points').set('Cookie', cookieA).send({activityPoints: -1}).expect(400);
+      await request(app).patch(path + '/points').set('Cookie', cookieA).send({activityPoints: 4}).expect(200);
+      await request(app).patch(path + '/attendance').set('Cookie', cookieA)
+        .send({semesterId: semesterAId, date, subjectId, status: 'granted'}).expect(200);
+      const response = await request(app).get('/api/vault/attendance').query({semesterId: semesterAId}).set('Cookie', cookieA);
+      const states = sessionIds.map(id => response.body.items.find((i: any) => i.sessionId === id).status);
+      expect(states).toEqual(['student_reported_approved', 'pending']);
+      await request(app).patch(path + '/attendance').set('Cookie', cookieA)
+        .send({semesterId: semesterAId, date, subjectId, status: 'pending'}).expect(200);
+      const reloaded = await request(app).get('/api/vault/attendance').query({semesterId: semesterAId}).set('Cookie', cookieA);
+      expect(reloaded.body.items.find((i: any) => i.sessionId === sessionIds[0]).status).toBe('pending');
+      expect(await total(cookieA)).toBe(before + 4);
+    });
 
     it('rejects upload with disallowed MIME type or extension', async () => {
       const res = await request(app)
@@ -447,6 +618,24 @@ describe('Workstream 6: Certification Vault & Governance Integration Tests', () 
 
       expect(deleteRes.status).toBe(400);
       expect(deleteRes.body.error).toContain('Cannot delete certificate with existing attendance claims');
+    });
+
+    it('edits dates, preserves in-range attendance and deletes only after explicit confirmation', async () => {
+      const path = '/api/vault/certificates/' + multiClaimCertId;
+      const edit = (cookie: string, endDate: string | null) => request(app).patch(path + '/dates')
+        .set('Cookie', cookie).send({ startDate: '2026-11-12', endDate });
+      await edit(cookieB, null).expect(404);
+      await edit(cookieA, '2026-11-11').expect(400);
+      const result = await edit(cookieA, null).expect(200);
+      expect(result.body.certificate).toMatchObject({startDate: '2026-11-12', endDate: null});
+      const claim = (id: string) => request(app).get('/api/vault/claims/' + id).set('Cookie', cookieA);
+      expect((await claim(claim1Id).expect(200)).body.items).toHaveLength(2);
+      await claim(claim2Id).expect(404);
+      const remove = (cookie: string) => request(app).delete(path + '?unlink=true').set('Cookie', cookie);
+      await remove(cookieB).expect(404);
+      await remove(cookieA).expect(200);
+      await claim(claim1Id).expect(404);
+      await remove(cookieA).expect(404);
     });
   });
 });

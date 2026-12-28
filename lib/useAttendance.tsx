@@ -10,10 +10,7 @@ import {
 import {
   AttendanceLog,
   AttendanceStatus,
-  initialSubjects,
   Subject as LocalSubject,
-  ClassSchedule,
-  timetable as initialTimetable,
 } from './data';
 import { format } from 'date-fns';
 import { api } from '@/src/lib/api';
@@ -61,6 +58,8 @@ export interface ServerSemester {
   name: string;
   startDate: string;
   endDate: string;
+  lastWorkingDay?: string | null;
+  nextCheckpoint?: string | null;
   status: 'active' | 'upcoming' | 'archived';
   createdAt?: string;
 }
@@ -192,57 +191,38 @@ interface AttendanceContextType {
 
 const AttendanceContext = createContext<AttendanceContextType | null>(null);
 
+function readLocalArray<T>(key: string): T[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function readLocalAttendance() {
+  const logs = readLocalArray<AttendanceLog>('attendance_logs');
+  const subjects = readLocalArray<LocalSubject>('attendance_subjects');
+  const timetable = readLocalArray<ServerTimetableEntry>('attendance_timetable');
+
+  // Detect the original untouched defaults without shipping the old attendance records.
+  const snapshot = JSON.stringify([subjects, timetable]);
+  if (logs.length === 0 && snapshot.length === 3987) {
+    let hash = 2166136261;
+    for (const character of snapshot) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+    if ((hash >>> 0) === 3970603984) return { logs, subjects: [], timetable: [] };
+  }
+  return { logs, subjects, timetable };
+}
+
 export function AttendanceProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
 
   // Local/Offline state fallbacks
-  const [localLogs, setLocalLogs] = useState<AttendanceLog[]>(() => {
-    const saved = localStorage.getItem('attendance_logs');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return [];
-      }
-    }
-    return [];
-  });
-
-  const [localSubjects, setLocalSubjects] = useState<LocalSubject[]>(() => {
-    const saved = localStorage.getItem('attendance_subjects');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return initialSubjects;
-      }
-    }
-    return initialSubjects;
-  });
-
-  const [localTimetable, setLocalTimetable] = useState<ServerTimetableEntry[]>(() => {
-    const saved = localStorage.getItem('attendance_timetable');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return initialTimetable.map((t) => ({
-          ...t,
-          semesterId: 'local-sem',
-          dayOfWeek: t.day,
-          sessionType: 'Theory' as const,
-          periodNumber: parseInt(t.id.split('-')[1] || '1', 10),
-        }));
-      }
-    }
-    return initialTimetable.map((t) => ({
-      ...t,
-      semesterId: 'local-sem',
-      dayOfWeek: t.day,
-      sessionType: 'Theory' as const,
-      periodNumber: parseInt(t.id.split('-')[1] || '1', 10),
-    }));
-  });
+  const [initialLocal] = useState(readLocalAttendance);
+  const [localLogs, setLocalLogs] = useState<AttendanceLog[]>(initialLocal.logs);
+  const [localSubjects, setLocalSubjects] = useState<LocalSubject[]>(initialLocal.subjects);
+  const [localTimetable, setLocalTimetable] = useState<ServerTimetableEntry[]>(initialLocal.timetable);
 
   const [serverTimetable, setServerTimetable] = useState<ServerTimetableEntry[]>([]);
 
@@ -258,11 +238,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
 
   // Check if un-migrated local storage data exists
-  const hasLocalDataToMigrate =
-    Boolean(user) &&
-    (localLogs.length > 0 ||
-      Boolean(localStorage.getItem('attendance_subjects')) ||
-      Boolean(localStorage.getItem('attendance_logs')));
+  const hasLocalDataToMigrate = Boolean(user) && (localLogs.length > 0 || localSubjects.length > 0);
 
   // Persist local state for preview/offline mode
   useEffect(() => {
