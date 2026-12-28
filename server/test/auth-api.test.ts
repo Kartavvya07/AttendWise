@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
+import express from 'express';
+import { authRouter } from '../routes/auth.js';
 import { env } from '../config/env.js';
 import request from 'supertest';
 import { app } from '../app.js';
@@ -25,6 +27,43 @@ describe('Authentication API Lifecycle & Security', () => {
   afterAll(async () => {
     // Graceful teardown of connection pool
     await pool.end();
+  });
+
+  describe('authentication rate limits', () => {
+    const proxy = express().set('trust proxy', 1).use(express.json()).use(authRouter);
+    const post = (path: string, ip: string) => request(proxy).post(path).set('X-Forwarded-For', ip);
+
+    it('counts only failed logins per IP and normalized email', async () => {
+      const ip = '192.0.2.1';
+      const email = `limits_${uniqueSuffix}@example.test`;
+      await post('/register', ip).send({ ...testUser, email }).expect(201);
+      for (let i = 0; i < 9; i++) {
+        await post('/login', ip).send({ email, password: 'wrong' }).expect(401);
+      }
+      await post('/login', ip).send({ email, password: testUser.password }).expect(200);
+      await post('/login', ip).send({ email, password: 'wrong' }).expect(401);
+      await post('/login', ip).send({ email: ` ${email.toUpperCase()} `, password: 'wrong' }).expect(429);
+      await post('/login', ip).send({ email: 'other@example.test', password: 'wrong' }).expect(401);
+      await post('/login', '192.0.2.2').send({ email, password: 'wrong' }).expect(401);
+    });
+
+    it('caps failures across emails without charging the IP for blocked retries', async () => {
+      const ip = '192.0.2.3';
+      const attempt = (id: number) => post('/login', ip).send({ email: `user${id}@example.test` });
+      for (let i = 0; i < 10; i++) await attempt(0).expect(400);
+      await attempt(0).expect(429);
+      for (let i = 1; i <= 190; i++) await attempt(i).expect(400);
+      await attempt(191).expect(429);
+    });
+
+    it('allows 100 requests each for registration and Google independently of login', async () => {
+      const ip = '192.0.2.4';
+      for (const path of ['/register', '/google']) {
+        for (let i = 0; i < 100; i++) await post(path, ip).send({}).expect(400);
+        await post(path, ip).send({}).expect(429);
+      }
+      await post('/login', ip).send({}).expect(400);
+    });
   });
 
   it('replaces an unverified password and revokes prior sessions only on the first verified Google sign-in', async () => {

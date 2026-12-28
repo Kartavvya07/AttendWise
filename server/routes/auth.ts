@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { and, eq, notLike } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { db } from '../db/client.js';
@@ -20,13 +20,31 @@ import { env } from '../config/env.js';
 
 export const authRouter = Router();
 
-// Rate limiter for authentication actions to prevent brute force and credential stuffing
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // Limit each IP to 20 requests per window
+const authLimits = {
+  windowMs: 15 * 60 * 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many authentication attempts. Please try again in 15 minutes.' },
+};
+
+const registerLimiter = rateLimit({ ...authLimits, limit: 100 });
+const googleLimiter = rateLimit({ ...authLimits, limit: 100 });
+
+const loginLimits = {
+  ...authLimits,
+  skipSuccessfulRequests: true,
+  // A throttled email must not keep consuming the shared IP's allowance.
+  requestWasSuccessful: (_req: Request, res: Response) => ![400, 401].includes(res.statusCode),
+};
+const loginIpLimiter = rateLimit({ ...loginLimits, limit: 200 });
+const loginEmailLimiter = rateLimit({
+  ...loginLimits,
+  limit: 10,
+  keyGenerator: (req) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const emailKey = crypto.createHash('sha256').update(email).digest('hex');
+    return `${ipKeyGenerator(req.ip ?? 'unknown')}|${emailKey}`;
+  },
 });
 
 const registerSchema = z.object({
@@ -73,7 +91,7 @@ async function verifyGoogleCredential(token: string) {
   return { email: String(claims.email).toLowerCase(), displayName: String(claims.name || claims.given_name || claims.email).slice(0, 100) };
 }
 
-authRouter.post('/google', authLimiter, async (req: Request, res: Response) => {
+authRouter.post('/google', googleLimiter, async (req: Request, res: Response) => {
   const parsed = googleCredentialSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Google credential is required' });
   if (!env.GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'Google sign-in is not configured on this server' });
@@ -118,7 +136,7 @@ authRouter.post('/google', authLimiter, async (req: Request, res: Response) => {
 /**
  * POST /api/auth/register
  */
-authRouter.post('/register', authLimiter, async (req: Request, res: Response) => {
+authRouter.post('/register', registerLimiter, async (req: Request, res: Response) => {
   const parseResult = registerSchema.safeParse(req.body);
 
   if (!parseResult.success) {
@@ -204,7 +222,7 @@ authRouter.post('/register', authLimiter, async (req: Request, res: Response) =>
 /**
  * POST /api/auth/login
  */
-authRouter.post('/login', authLimiter, async (req: Request, res: Response) => {
+authRouter.post('/login', loginIpLimiter, loginEmailLimiter, async (req: Request, res: Response) => {
   const parseResult = loginSchema.safeParse(req.body);
 
   if (!parseResult.success) {
