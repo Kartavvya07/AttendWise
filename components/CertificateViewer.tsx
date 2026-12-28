@@ -1,15 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog as Primitive } from '@base-ui/react/dialog';
-import { ChevronLeft, ChevronRight, Download, Loader2, Minus, Plus, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Download, Loader2, Minus, Plus, X } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { DialogClose, DialogOverlay, DialogPortal, DialogTitle } from './ui/dialog';
+import type { CertificateItem } from './CertificationVault';
 
 interface ViewerProps {
-  url: string;
-  pdf: boolean;
-  title: string;
-  filename?: string | null;
+  certificates: CertificateItem[];
+  initialId: string;
   onDismiss: () => void;
+}
+
+export function certificateDocument(cert: CertificateItem) {
+  const file = cert.documentOriginalName || cert.documentPath;
+  const url = '/api/vault/certificates/' + cert.id + '/document';
+  const pdf = cert.documentMimeType === 'application/pdf' || /\.pdf$/i.test(file || '');
+  return { file, url, pdf };
 }
 
 const control = 'grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/15 disabled:opacity-40 focus-visible:outline-white';
@@ -18,14 +24,46 @@ export function CertificateViewer(props: ViewerProps) {
   return (
     <DialogPortal>
       <DialogOverlay className="bg-black/85" />
-      <Primitive.Popup className="fixed inset-0 z-50 flex flex-col gap-3 text-white outline-none [padding:calc(.5rem+env(safe-area-inset-top))_max(.5rem,env(safe-area-inset-right))_calc(1rem+env(safe-area-inset-bottom))_max(.5rem,env(safe-area-inset-left))]">
-        <ViewerBody {...props} />
-      </Primitive.Popup>
+      <Gallery {...props} />
     </DialogPortal>
   );
 }
 
-function ViewerBody({ url, pdf, title, filename, onDismiss }: ViewerProps) {
+function Gallery({ certificates, initialId, onDismiss }: ViewerProps) {
+  const [id, setId] = useState(initialId);
+  const index = Math.max(0, certificates.findIndex(cert => cert.id === id));
+  const current = certificates[index];
+  if (!current) return null;
+  const { url, pdf } = certificateDocument(current);
+  const multiple = certificates.length > 1;
+  const move = (step: number) => setId(certificates[(index + step + certificates.length) % certificates.length].id);
+  return (
+    <Primitive.Popup className="fixed inset-0 z-50 flex flex-col gap-3 text-white outline-none [padding:calc(.5rem+env(safe-area-inset-top))_max(.5rem,env(safe-area-inset-right))_calc(1rem+env(safe-area-inset-bottom))_max(.5rem,env(safe-area-inset-left))]"
+      onKeyDown={event => {
+        if (!multiple || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        move(event.key === 'ArrowLeft' ? -1 : 1);
+      }}>
+      <div className="flex items-center gap-1 sm:gap-2 sm:px-1">
+        <DialogClose aria-label="Close preview" className={control}><X /></DialogClose>
+        <DialogTitle aria-live="polite" className="min-w-0 flex-1 truncate text-base font-medium">{current.eventName}</DialogTitle>
+        {multiple && <div className="flex rounded-full bg-zinc-800">
+          <button aria-label="Previous certificate" className={control} onClick={() => move(-1)}><ArrowLeft className="size-5" /></button>
+          <button aria-label="Next certificate" className={control} onClick={() => move(1)}><ArrowRight className="size-5" /></button>
+        </div>}
+        <a href={url} download={current.documentOriginalName || true} aria-label="Download certificate" className={control}><Download className="size-5" /></a>
+      </div>
+      <div key={current.id} className="contents">
+        <ViewerBody url={url} pdf={pdf} title={current.eventName} onDismiss={onDismiss} />
+      </div>
+    </Primitive.Popup>
+  );
+}
+
+function ViewerBody({ url, pdf, title, onDismiss }: {
+  url: string; pdf: boolean; title: string; onDismiss: () => void;
+}) {
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(100);
@@ -81,11 +119,6 @@ function ViewerBody({ url, pdf, title, filename, onDismiss }: ViewerProps) {
   const size = { width: `min(${zoom}cqw, ${zoom * ratio}cqh)` };
   const paper = 'm-auto h-auto max-w-none shrink-0 shadow-xl';
   return <>
-    <div className="flex items-center gap-2 px-1">
-      <DialogClose aria-label="Close preview" className={control}><X /></DialogClose>
-      <DialogTitle className="min-w-0 flex-1 truncate text-base font-medium">{title}</DialogTitle>
-      <a href={url} download={filename || true} aria-label="Download certificate" className={control}><Download className="size-5" /></a>
-    </div>
     <div ref={area} className="flex min-h-0 flex-1 overflow-auto overscroll-contain [container-type:size]"
       onClick={event => { if (event.target === event.currentTarget) onDismiss(); }}>
       {failed ? <p role="alert" className="m-auto">Preview unavailable</p> : <>

@@ -427,6 +427,7 @@ export function CertificationVault() {
   };
 
   const inline = !isLoading && !error && certificates.length === 0;
+  const previewable = certificates.filter(cert => cert.documentOriginalName || cert.documentPath);
   const uploadForm = (
     <form onSubmit={handleSaveCertificate} key={batchSize - queue.length} className="min-w-0 space-y-4">
       {!selectedCertId && <div className="space-y-3">
@@ -572,8 +573,12 @@ export function CertificationVault() {
   return (
     <div className="space-y-5">
       <div className="page-header">
-        <h2 className="page-heading">Certificates</h2>
-        {certificates.length > 0 && <Button onClick={openUploadForm}>Upload certificates</Button>}
+        <h2 className="page-heading flex items-center gap-2">Certificates
+          {!isLoading && (!error || certificates.length > 0) && (
+            <span className="rounded-full bg-secondary px-2.5 py-1 text-sm font-semibold tracking-normal text-teal-950 tabular-nums">{certificates.length}</span>
+          )}
+        </h2>
+        {certificates.length > 0 && <Button className="max-sm:px-2" onClick={openUploadForm}>Upload certificates</Button>}
       </div>
       {uploadNotice && <p role="status" className="text-sm font-medium text-teal-900">{uploadNotice}</p>}
       {error && <div role="alert">{error} <Button variant="link" onClick={() => setRevision(n => n + 1)}>Retry</Button></div>}
@@ -581,7 +586,7 @@ export function CertificationVault() {
         <section aria-label="Upload certificate" className="panel mx-auto max-w-xl sm:p-6">{uploadForm}</section> :
         <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {certificates.map(cert => <div key={cert.id} className="min-w-0">
-            <CertificateCard cert={cert} linked={items.filter(i => i.certificateId === cert.id)}
+            <CertificateCard cert={cert} previewable={previewable} linked={items.filter(i => i.certificateId === cert.id)}
               onManage={action => { setManagementError(''); setManagement({ cert, action }); }}
               updating={updating} onAttendance={setDay} onPoints={value => savePoints(cert.id, value)}
               onLink={activeSemesterId && cert.startDate ? () => { openUploadForm(); selectCertificate(cert.id); } : undefined} />

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { Dialog, DialogTrigger } from './ui/dialog';
-import { CertificateViewer } from './CertificateViewer';
+import { CertificateViewer, certificateDocument } from './CertificateViewer';
 import { format, parseISO } from 'date-fns';
 import type { CertificateItem } from './CertificationVault';
 import type { CertificateSession } from '@/lib/certificateAttendance';
@@ -13,6 +13,7 @@ import { Input } from './ui/input';
 type AttendanceChoice = 'granted' | 'pending';
 interface Props {
   cert: CertificateItem;
+  previewable: CertificateItem[];
   linked: CertificateSession[];
   updating: boolean;
   onManage: (action: 'dates' | 'delete') => void;
@@ -61,7 +62,7 @@ function CertificatePreview({ url, pdf }: { url: string; pdf: boolean }) {
   );
 }
 
-export function CertificateCard({cert, linked, updating, onManage, onLink, onAttendance, onPoints}: Props) {
+export function CertificateCard({cert, previewable, linked, updating, onManage, onLink, onAttendance, onPoints}: Props) {
   const [open, setOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -70,9 +71,7 @@ export function CertificateCard({cert, linked, updating, onManage, onLink, onAtt
     setOpen(next);
     if (!next) setEditing(false);
   }
-  const file = cert.documentOriginalName || cert.documentPath;
-  const url = '/api/vault/certificates/' + cert.id + '/document';
-  const pdf = cert.documentMimeType === 'application/pdf' || /\.pdf$/i.test(file || '');
+  const { file, url, pdf } = certificateDocument(cert);
   const date = cert.startDate;
   const labels = [...new Set(linked.map(item => subjectInitials(item.subjectName)))];
   const groups = linked.filter((item, i) => linked.findIndex(other =>
@@ -88,7 +87,7 @@ export function CertificateCard({cert, linked, updating, onManage, onLink, onAtt
               className="text-start after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-teal-700">
               {title}
             </DialogTrigger>
-            <CertificateViewer url={url} pdf={pdf} title={cert.eventName} filename={cert.documentOriginalName}
+            <CertificateViewer certificates={previewable} initialId={cert.id}
               onDismiss={() => setPreviewOpen(false)} />
           </Dialog> : title}
         </h3>
