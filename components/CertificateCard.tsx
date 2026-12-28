@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { FileText } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import type { CertificateItem } from './CertificationVault';
 import type { CertificateSession } from '@/lib/certificateAttendance';
@@ -22,6 +23,42 @@ function dateLabel(date: string) {
   return format(parseISO(date), 'd MMM yyyy');
 }
 
+function CertificatePreview({ url, pdf }: { url: string; pdf: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+
+  useEffect(() => {
+    const page = canvas.current;
+    if (!page) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      import('../lib/pdfCertificate')
+        .then(({ renderCertificatePreview }) => renderCertificatePreview(url, page, signal))
+        .then(() => { if (!signal.aborted) setState('ready'); })
+        .catch(() => { if (!signal.aborted) setState('failed'); });
+    }, { rootMargin: '200px' });
+    observer.observe(page);
+    return () => {
+      observer.disconnect();
+      controller.abort();
+    };
+  }, [url, pdf]);
+
+  const paper = 'max-h-full max-w-full rounded-sm shadow-sm motion-safe:transition-opacity ' +
+    (state === 'ready' ? 'opacity-100' : 'opacity-0');
+  return (
+    <div aria-hidden="true" className="relative flex aspect-[8/5] items-center justify-center rounded-t-xl border-b bg-muted p-3">
+      {state !== 'ready' && <FileText className="absolute size-9 text-muted-foreground" />}
+      {pdf ? <canvas ref={canvas} className={paper} /> :
+        <img src={url} alt="" loading="lazy" decoding="async" className={paper}
+          onLoad={() => setState('ready')} onError={() => setState('failed')} />}
+    </div>
+  );
+}
+
 export function CertificateCard({cert, linked, updating, onManage, onLink, onAttendance, onPoints}: Props) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -30,17 +67,20 @@ export function CertificateCard({cert, linked, updating, onManage, onLink, onAtt
     setOpen(next);
     if (!next) setEditing(false);
   }
-  const hasFile = cert.documentOriginalName || cert.documentPath;
+  const file = cert.documentOriginalName || cert.documentPath;
+  const url = '/api/vault/certificates/' + cert.id + '/document';
+  const pdf = cert.documentMimeType === 'application/pdf' || /\.pdf$/i.test(file || '');
   const date = cert.startDate;
   const labels = [...new Set(linked.map(item => subjectInitials(item.subjectName)))];
   const groups = linked.filter((item, i) => linked.findIndex(other =>
     other.subjectId === item.subjectId && other.date === item.date) === i);
   const title = <span className="wrap-anywhere text-lg font-semibold leading-snug">{cert.eventName}</span>;
   return (
-    <article className="relative min-w-0 rounded-xl border bg-card interactive-card focus-within:border-teal-700">
-      <div className="flex min-h-24 flex-col gap-3 p-4">
+    <article className="relative grid min-w-0 grid-cols-1 rounded-xl border bg-card interactive-card focus-within:border-teal-700">
+      {file && <CertificatePreview url={url} pdf={pdf} />}
+      <div className="col-start-1 row-start-2 flex min-h-24 flex-col gap-3 p-4">
         <h3 className="pe-9 text-start">
-          {hasFile ? <a href={'/api/vault/certificates/' + cert.id + '/document'} target="_blank" rel="noopener noreferrer"
+          {file ? <a href={url} target="_blank" rel="noopener noreferrer"
             aria-label={'Open certificate for ' + cert.eventName} className="after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-teal-700">
             {title}
           </a> : title}
@@ -53,7 +93,7 @@ export function CertificateCard({cert, linked, updating, onManage, onLink, onAtt
         </div>
       </div>
       <Popover open={open} onOpenChange={changeOpen}>
-        <PopoverTrigger className="absolute end-1 top-1.5 z-10 grid size-11 place-items-center rounded-full hover:bg-secondary aria-expanded:bg-secondary"
+        <PopoverTrigger className="z-10 col-start-1 row-start-2 me-1 mt-1.5 grid size-11 place-items-center self-start justify-self-end rounded-full hover:bg-secondary aria-expanded:bg-secondary"
           aria-label={'Manage ' + cert.eventName}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <circle cx="4" cy="10" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="16" cy="10" r="1.7"/>
@@ -97,7 +137,7 @@ export function CertificateCard({cert, linked, updating, onManage, onLink, onAtt
                   </span>
                 </button>
               </div>
-              {same.some(i => !i.eligible) && <p className="text-xs text-muted-foreground">Baseline-covered classes are excluded from the dashboard bar.</p>}
+              {same.some(i => !i.eligible) && <p className="text-xs text-muted-foreground">Covered by baseline</p>}
             </div>;
           })}
           {editing ? <form className="space-y-2 pt-3" onSubmit={async e => {

@@ -33,7 +33,7 @@ const METHODS: Array<{
   {
     id: 'exact_counts',
     label: 'Exact Counts',
-    desc: 'I know the exact total classes conducted and how many I attended.',
+    desc: 'Attended and total classes',
     badge: 'Verified',
     badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300',
     icon: ShieldCheck,
@@ -41,7 +41,7 @@ const METHODS: Array<{
   {
     id: 'percentage_only',
     label: 'Percentage Only',
-    desc: 'I only have a percentage from my portal (no count of classes).',
+    desc: 'Percentage without class counts',
     badge: 'Percentage Only',
     badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
     icon: AlertTriangle,
@@ -49,7 +49,7 @@ const METHODS: Array<{
   {
     id: 'historical_reconstruction',
     label: 'Class history',
-    desc: 'Entering past classes estimated from notes or timetable records.',
+    desc: 'Estimates from past records',
     badge: 'Estimated',
     badgeClass: 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
     icon: History,
@@ -57,7 +57,7 @@ const METHODS: Array<{
   {
     id: 'start_from_today',
     label: 'Start From Today',
-    desc: 'No prior history. Start attendance calculation clean from today.',
+    desc: 'Exclude earlier classes',
     badge: 'Unverified',
     badgeClass: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
     icon: Clock,
@@ -274,18 +274,7 @@ export function BaselineModal({
                 </div>
               </div>
               <p className="text-xs text-amber-700 dark:text-amber-400">
-                Notice: Exact counts are not fabricated. Bunk allowance and needed-classes projections
-                will remain safely bounded until exact counts are supplied.
-              </p>
-            </div>
-          )}
-
-          {method === 'start_from_today' && (
-            <div className="p-3.5 bg-muted/40 rounded-lg border text-xs text-muted-foreground space-y-1">
-              <p className="font-medium text-foreground">Clean Start</p>
-              <p>
-                Calculations will track strictly from new class sessions recorded after today. Prior
-                history will be marked as non-attributable.
+                Skip and recovery estimates require exact counts.
               </p>
             </div>
           )}
@@ -304,7 +293,7 @@ export function BaselineModal({
                 className="w-full px-3 py-2 text-sm rounded-md border bg-background focus:outline-none focus:ring-2 focus:ring-primary"
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Classes on or before this date will not be double-counted.
+                {method === 'start_from_today' ? 'Classes through this date won’t count.' : 'Include classes through this date.'}
               </p>
             </div>
             <div>

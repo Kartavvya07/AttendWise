@@ -5,7 +5,6 @@ import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
 import { Button } from '@/components/ui/button';
 import { TimetableModal } from '@/components/TimetableModal';
 import {
-  CalendarDays,
   Plus,
 } from 'lucide-react';
 
@@ -131,9 +130,7 @@ export function Timetable({ onSubjects }: { onSubjects: () => void }) {
       {/* Timetable Empty State */}
       {totalClassesCount === 0 && !isLoading ? (
         <div className="status-block">
-          <CalendarDays className="size-7" />
-          <h3>Set up your timetable</h3>
-          <p>{allSubjects.length ? 'Add recurring classes to see your daily schedule.' : 'Add your subjects before scheduling classes.'}</p>
+          <h3>{allSubjects.length ? 'No classes scheduled' : 'No subjects yet'}</h3>
           {allSubjects.length ? <Button onClick={() => handleOpenAdd(1)}><Plus />Add Class</Button>
             : <Button onClick={onSubjects}>View subjects</Button>}
         </div>

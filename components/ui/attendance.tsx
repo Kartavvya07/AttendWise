@@ -19,13 +19,13 @@ export function level(s: SubjectStats): Level {
 }
 
 export function advice(s: SubjectStats) {
-  if (level(s) === 'unknown') return 'Record your first class or set a baseline.';
-  if (s.isPercentageOnly) return 'Estimated percentage. Add class counts for a recovery plan.';
+  if (level(s) === 'unknown') return 'No records yet';
+  if (s.isPercentageOnly) return 'Estimated percentage';
   const count = s.needed == null ? null : Math.ceil(s.needed / (s.unitWeight || 1));
 
   if (count && count > 0) return `Attend the next ${count} ${count === 1 ? 'class' : 'classes'} to reach ${s.targetPercentage}%.`;
   if (level(s) === 'danger' && s.targetPercentage === 100) return 'Past absences prevent a 100% result. Review your target.';
-  if (level(s) === 'danger') return 'Review your attendance and target for this subject.';
+  if (level(s) === 'danger') return 'Below target.';
   const remaining = Math.floor(s.canMiss / (s.unitWeight || 1));
   if (!remaining) return 'Missing the next class would put you below target.';
   return `You can miss ${remaining} ${remaining === 1 ? 'class' : 'classes'} and stay at or above target.`;

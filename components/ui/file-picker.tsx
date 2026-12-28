@@ -21,7 +21,7 @@ export function FilePicker({label, accept, multiple = false, disabled, files, on
       onDrop={event => { event.preventDefault(); setDragging(false); choose(event.dataTransfer.files); }}>
       <FileUp className="size-7 text-teal-800" />
       <strong className="max-w-full wrap-anywhere">{files.length ? files.map(f => f.name).join(', ') : label}</strong>
-      <span className="text-muted-foreground">{files.length ? 'Choose a replacement' : 'Choose or drop ' + (multiple ? 'files' : 'a file') + ' here'}</span>
+      {files.length > 0 && <span className="text-muted-foreground">Replace</span>}
       <span id={id + '-hint'} className="text-xs text-muted-foreground">{hint}</span>
     </label>
   </div>;

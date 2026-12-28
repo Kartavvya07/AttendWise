@@ -295,7 +295,7 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
 
       {/* HOLIDAY / SUPPRESSION BANNER */}
       {ended ? (
-        <p className="text-sm text-muted-foreground">The last working day was {format(parseISO(cutoff!), 'd MMM yyyy')}. You can change it in Planner.</p>
+        <p className="text-sm text-muted-foreground">The last working day was {format(parseISO(cutoff!), 'd MMM yyyy')}.</p>
       ) : isLoadingExpected ? (
         <div className="flex flex-col items-center justify-center py-12 space-y-2">
           <Loader2 className="w-6 h-6 animate-spin text-primary" />

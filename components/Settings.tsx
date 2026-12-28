@@ -28,7 +28,7 @@ import {
 import { BaselineModal } from './BaselineModal';
 import { NewSemesterModal } from './NewSemesterModal';
 
-export function Settings() {
+export function Settings({ onSubjects }: { onSubjects: () => void }) {
   const { user, logout } = useAuth();
   const {
     semesters,
@@ -96,15 +96,15 @@ export function Settings() {
           <CardHeader>
             <CardTitle className="text-sm font-semibold flex items-center gap-2 text-blue-700 dark:text-blue-400">
               <RefreshCw className="w-4 h-4" />
-              Local Storage Migration Available
+              Offline records
             </CardTitle>
             <CardDescription className="text-xs">
-              Sync previous offline attendance records to your PostgreSQL account ledger.
+              Saved on this device only.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Button size="sm" onClick={() => migrateLocalDataToServer()} disabled={isLoading} className="text-xs">
-              Sync Local Records to Account
+              Sync to account
             </Button>
           </CardContent>
         </Card>
@@ -118,9 +118,6 @@ export function Settings() {
               <CalendarDays className="w-4 h-4 text-primary" />
               Semesters
             </CardTitle>
-            <CardDescription className="text-xs">
-              Manage academic semesters and switch between active or historical terms.
-            </CardDescription>
           </div>
 
           <Button
@@ -134,6 +131,7 @@ export function Settings() {
         </CardHeader>
 
         <CardContent className="space-y-3">
+          {!semesters.length ? <p className="text-sm text-muted-foreground">No semesters yet</p> : (
           <div className="divide-y border rounded-lg overflow-hidden text-xs">
             {semesters.map((sem) => {
               const isActive = sem.id === activeSemesterId;
@@ -198,6 +196,7 @@ export function Settings() {
               );
             })}
           </div>
+          )}
         </CardContent>
       </Card>
 
@@ -215,7 +214,10 @@ export function Settings() {
             <CardTitle>Attendance baseline</CardTitle>
           </CardHeader>
           <CardContent>
-            {!subjects.length && <p className="text-sm text-muted-foreground">No subjects in this semester.</p>}
+            {!subjects.length && <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted-foreground">No subjects yet</p>
+              <Button variant="outline" size="sm" onClick={onSubjects}>View subjects</Button>
+            </div>}
             <ul className="divide-y">
               {subjects.map(subject => (
                 <li key={subject.id} className="flex items-center justify-between gap-3 py-1">
@@ -241,7 +243,7 @@ export function Settings() {
             Reset Academic History
           </CardTitle>
           <CardDescription className="text-xs">
-            Resets historical session counts to start fresh from today without destroying subject configurations.
+            Resets counts. Keeps subjects.
           </CardDescription>
         </CardHeader>
         <CardContent>

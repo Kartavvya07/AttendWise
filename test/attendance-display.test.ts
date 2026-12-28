@@ -22,7 +22,8 @@ describe('Attendance presentation across pages', () => {
     expect(level({...example, total: 0})).toBe('unknown');
     const imported = {...example, total: 0, isPercentageOnly: true};
     expect(level(imported)).toBe('danger');
-    expect(advice(imported)).toContain('Add class counts');
+    expect(advice(imported)).toBe('Estimated percentage');
+    expect(advice({...example, total: 0})).toBe('No records yet');
   });
   it('converts required units and allowance to whole weighted classes', () => {
     expect(advice({...example, unitWeight: 2, needed: 7})).toContain('next 4 classes');

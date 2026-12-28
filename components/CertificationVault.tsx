@@ -413,7 +413,7 @@ export function CertificationVault() {
         advance(true);
         return;
       }
-      setUploadNotice(result.claimedDates.length ? 'Absences linked. Mark each day as granted when your college confirms it.'
+      setUploadNotice(result.claimedDates.length ? 'Absences linked. Mark granted only after college confirmation.'
         : selectedCertId ? 'No new absences to link.' : 'Certificate saved.');
       resetUploadForm();
       setIsUploadOpen(false);
@@ -442,7 +442,6 @@ export function CertificationVault() {
           files={selectedFile ? [selectedFile] : []} onFiles={beginBatch}
           hint={`Up to ${CERTIFICATE_SCAN_LIMIT} files · PDF, PNG or JPEG · Up to ${import.meta.env.VITE_VERCEL_ENV ? 3 : 5} MB each`} />}
       </div>}
-      {!selectedCertId && <p className="text-sm text-muted-foreground">{batchSize > 1 ? 'Review and save this certificate before the next file is processed.' : 'Each file is reviewed separately.'}</p>}
       {isExtracting && <p role="status" className="text-sm text-muted-foreground">Reading certificate...</p>}
       {uploadError && <p role="alert" className="text-sm text-destructive">{uploadError}</p>}
 
@@ -480,7 +479,6 @@ export function CertificationVault() {
               </fieldset>
             </details>
           )}
-          {!uploadStartDate && <p className="text-sm text-muted-foreground">Enter the event date to look up missed classes.</p>}
           {!selectedCertId && <>
           <details open={!uploadStartDate || (recordedSessions !== null && !matchingSessions.length)}>
             <summary className="cursor-pointer text-sm text-muted-foreground">
@@ -551,7 +549,7 @@ export function CertificationVault() {
             <p role="status" className="text-sm text-muted-foreground">
               {eventEndDate < uploadStartDate
                 ? 'The end date must be on or after the event date.'
-                : 'No unlinked absences match these dates in this term.'}
+                : 'No matching absences.'}
             </p>
           )}
         </div>

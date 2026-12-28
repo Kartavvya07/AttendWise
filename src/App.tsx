@@ -188,6 +188,10 @@ function MainContent() {
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const { refreshData, setSelectedSubjectId } = useAttendance();
   const userId = user?.id;
+  const showSubjects = () => {
+    setSelectedSubjectId(null);
+    setActiveTab('subjects');
+  };
   const [setup, setSetup] = useState<{ userId: string; status?: OnboardingStatus; error?: boolean }>();
   const [setupAttempt, setSetupAttempt] = useState(0);
 
@@ -270,11 +274,11 @@ function MainContent() {
             </div>}
 
             {activeTab === 'timetable' && <div className="text-sm">
-              <Timetable onSubjects={() => setActiveTab('subjects')} />
+              <Timetable onSubjects={showSubjects} />
             </div>}
 
             {activeTab === 'planner' && <div className="text-sm">
-              <CalendarPlanner />
+              <CalendarPlanner onSubjects={showSubjects} />
             </div>}
 
             {activeTab === 'vault' && <div className="text-sm">
@@ -283,7 +287,7 @@ function MainContent() {
               ) : !isLoading && (
                 <div className="status-block">
                   <h2 className="page-heading">Certificates</h2>
-                  <p>{sessionExpired ? 'Your session expired. Sign in to return to your certificates.' : 'Sign in to manage certificates and track granted attendance.'}</p>
+                  {sessionExpired && <p>Your session expired. Sign in to return to your certificates.</p>}
                   <Button onClick={() => setAuthMode('login')}>Sign in</Button>
                 </div>
               )}
@@ -291,7 +295,7 @@ function MainContent() {
 
             {user && activeTab === 'settings' && <div className="text-sm">
               <h2 className="mb-4 page-heading">Settings</h2>
-              <Settings />
+              <Settings onSubjects={showSubjects} />
             </div>}
           </>
           )}

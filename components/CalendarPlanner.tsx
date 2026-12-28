@@ -2,16 +2,14 @@ import { SubjectLine, level, levels, type Level } from './ui/attendance';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import type React from 'react';
 import { useAttendance, type SubjectStats } from '@/lib/useAttendance';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Calendar } from '@/components/ui/calendar';
 import {
-  CalendarRange,
   Plus,
   Trash2,
-  CalendarOff,
   Loader2,
   CalendarCheck,
 } from 'lucide-react';
@@ -102,7 +100,7 @@ function RiskCard({sub, stats, status}: {sub: SubjectRiskAnalysis; stats?: Subje
         (open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
         <span className="overflow-hidden">
           <span className="mt-3 flex items-center justify-between gap-2 border-t pt-3 text-sm text-muted-foreground">
-            {unavailable ? (stats?.isPercentageOnly ? 'Only a percentage was reported.' : 'No classes recorded yet.') : <>
+            {unavailable ? (stats?.isPercentageOnly ? 'Percentage only' : 'No records yet') : <>
               {!sub.classCounts && (stats?.unitWeight ?? 1) > 1 ? 'Attendance units' : 'Classes attended'}
               <strong className="tabular-nums text-foreground">{sub.classCounts?.attended ?? stats?.attended ?? sub.currentAttended} of {sub.classCounts?.total ?? stats?.total ?? sub.currentConducted}</strong>
             </>}
@@ -113,7 +111,7 @@ function RiskCard({sub, stats, status}: {sub: SubjectRiskAnalysis; stats?: Subje
   );
 }
 
-export function CalendarPlanner() {
+export function CalendarPlanner({ onSubjects }: { onSubjects: () => void }) {
   const { activeSemesterId, activeSemester, serverSubjects, getSubjectStats, refreshData } = useAttendance();
 
   const [activeSubTab, setActiveSubTab] = useState<'planner' | 'calendar'>('planner');
@@ -388,7 +386,7 @@ export function CalendarPlanner() {
       {/* SUB-VIEW 1: RISK OVERVIEW & SAFE ABSENCE PLANNER */}
       {activeSubTab === 'planner' && (
         <div className="space-y-6">
-          {plannerOverview && <div className="grid grid-flow-col auto-cols-fr divide-x rounded-xl border bg-card py-3">
+          {!!plannerOverview?.subjects.length && <div className="grid grid-flow-col auto-cols-fr divide-x rounded-xl border bg-card py-3">
             {groups.map(key => (
               <div key={key} className="px-1 text-center">
                 <strong className="block text-xl tabular-nums">{byPriority.filter(item => item.status === key).length}</strong>
@@ -414,11 +412,8 @@ export function CalendarPlanner() {
           ) : (
             <Card className="mx-auto max-w-xl text-center py-10">
               <CardContent className="space-y-3">
-                <CalendarRange className="w-10 h-10 text-muted-foreground mx-auto" />
-                <h3 className="font-semibold text-base">No active subjects to analyze</h3>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Add a subject on the Subjects page to see your attendance forecast.
-                </p>
+                <h3 className="font-semibold text-base">No active subjects</h3>
+                <Button onClick={onSubjects}>View subjects</Button>
               </CardContent>
             </Card>
           )}
@@ -516,18 +511,12 @@ export function CalendarPlanner() {
             <Card className="min-w-0 lg:col-span-5">
               <CardHeader className="pb-3">
                 <CardTitle className="text-xl">Declared Holidays &amp; Cancellations</CardTitle>
-                <CardDescription>
-                  Classes cancelled on these dates will not count as absences.
-                </CardDescription>
               </CardHeader>
               <CardContent className="max-h-[60vh] overflow-y-auto">
                 {calendarEvents.length === 0 ? (
                   <div className="text-center py-12 space-y-2">
-                    <CalendarOff className="w-8 h-8 text-muted-foreground mx-auto" />
-                    <p className="text-sm font-semibold">No holidays or class cancellations configured</p>
-                    <p className="text-xs text-muted-foreground">
-                      Add semester breaks, institutional holidays, or individual class cancellations.
-                    </p>
+                    <p className="text-sm font-semibold">No holidays or cancellations</p>
+                    <Button variant="outline" size="sm" onClick={() => openAddEventModal(selectedDateStr)}><Plus />Add Event</Button>
                   </div>
                 ) : (
                   <div className="divide-y border rounded-lg overflow-hidden">

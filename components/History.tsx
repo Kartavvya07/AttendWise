@@ -10,7 +10,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -26,7 +25,6 @@ import {
   X,
   Ban,
   Filter,
-  ShieldCheck,
   Info,
   Loader2,
 } from 'lucide-react';
@@ -124,9 +122,6 @@ export function History() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="page-heading">Attendance History & Corrections</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Official recorded attendance ledger with immutable audit trail and historical correction controls.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -158,27 +153,14 @@ export function History() {
         </div>
       </div>
 
-      {/* Demarcation Banner */}
-      <div className="p-3 bg-muted/40 border rounded-lg text-xs text-muted-foreground flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>
-            <strong>Official Ledger:</strong> These {filteredLogs.length} entries represent verified conducted sessions.
-            Modifications require an audit reason.
-          </span>
-        </div>
-      </div>
-
       {filteredLogs.length === 0 ? (
         <Card className="bg-muted/30 border-solid">
           <CardContent className="flex flex-col items-center justify-center p-12 text-center">
-            <Calendar className="w-10 h-10 text-muted-foreground/60 mb-3" />
-            <h3 className="text-lg font-semibold mb-1">No Attendance Records Found</h3>
-            <p className="text-xs text-muted-foreground max-w-sm">
-              {logs.length > 0
-                ? 'No sessions match your selected filter criteria. Try resetting the filters.'
-                : 'Log attendance for your classes in the Dashboard to build your verified record.'}
-            </p>
+            <h3 className="text-lg font-semibold mb-1">{logs.length ? 'No matches' : 'No attendance records'}</h3>
+            {logs.length > 0 && <Button variant="outline" onClick={() => {
+              setSelectedSubjectFilter('all');
+              setSelectedStatusFilter('all');
+            }}>Clear filters</Button>}
           </CardContent>
         </Card>
       ) : (
@@ -259,9 +241,6 @@ export function History() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Correct Attendance Record</DialogTitle>
-            <DialogDescription>
-              Update the recorded attendance outcome for this session. An immutable audit trail entry will be recorded.
-            </DialogDescription>
           </DialogHeader>
 
           {correctingLog && (

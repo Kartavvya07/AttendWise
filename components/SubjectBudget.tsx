@@ -64,11 +64,11 @@ export function SubjectBudget({ term, data, sessions, reload }: Props) {
     ? semesterBudget(attended, conducted, weight, target, remaining) : null;
   const heading = checkpoint ? 'Checkpoint bunk budget' : 'Semester bunk budget';
   const issue = ended ? 'The teaching term has ended.'
-    : invalid ? 'Choose your next checkpoint to update the estimate.'
-    : baseline?.baselineMethod === 'percentage_only' ? 'Add exact attendance counts to estimate skips.'
-    : summary.hasUnresolvedSessions ? 'Resolve unmarked classes before estimating skips.'
+    : invalid ? 'Checkpoint date needed.'
+    : baseline?.baselineMethod === 'percentage_only' ? 'Exact counts needed.'
+    : summary.hasUnresolvedSessions ? 'Unmarked classes remaining.'
     : remaining != null && remaining < 0 ? 'The expected total is below your recorded classes. Update the total.'
-    : manual == null && !slots.length ? 'Add a timetable or enter the expected class total.'
+    : manual == null && !slots.length ? 'Timetable or class total needed.'
     : useCalendar && !events ? events === null ? 'Calendar unavailable. Enter a manual total or try again later.' : 'Checking the calendar…'
     : !remaining && !conducted ? 'No classes are scheduled ' + through + '.'
     : null;

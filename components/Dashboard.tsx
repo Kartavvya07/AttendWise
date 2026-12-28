@@ -128,9 +128,7 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
     <div className="space-y-6">
       {!user && !stats.length ? (
         <section className="panel mx-auto max-w-2xl space-y-5 sm:p-8">
-          <CalendarCheck className="size-9 text-teal-800" />
-          <h2 className="page-heading">Set up your attendance dashboard</h2>
-          <p className="max-w-lg text-base text-muted-foreground">See which classes you need to attend and how much room you have to miss one. Start with a college export, a screenshot or manual entry.</p>
+          <h2 className="page-heading">No subjects yet</h2>
           <div className="flex flex-wrap items-center gap-3">
             <Button onClick={() => openAuth('register')}>Start setup <ArrowRight /></Button>
           </div>
@@ -139,15 +137,19 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
         <header className={focus && semesters.length <= 1 ? 'sr-only' : 'page-header'}>
           <h2 className="sr-only">Dashboard</h2>
           {!focus && activityPoints}
+          {!focus && guidance && <Button variant="link" onClick={() => onNavigateTab?.('planner')}>
+            {guidance.ended ? 'Change date' : 'Last day · ' + guidance.date} <ArrowRight />
+          </Button>}
           {semesters.length > 1 && <select aria-label="Select semester" value={activeSemesterId || ''} onChange={e => selectSemester(e.target.value)}>
             {semesters.map(s => <option key={s.id} value={s.id}>{s.name} ({s.academicYear})</option>)}
           </select>}
         </header>
       )}
-      {user && !focus && !guidance && <section className="status-block">
-        <h3>{currentTerm ? 'Add your first subject' : 'Start a semester'}</h3>
-        <p>{currentTerm ? 'Set an attendance target and enter your class totals to see your progress.' : 'Create a term to start tracking attendance.'}</p>
-        <Button onClick={() => currentTerm ? setShowSubjectModal(true) : setShowSemesterModal(true)}><Plus />{currentTerm ? 'Add Subject' : 'New Term'}</Button>
+      {user && !focus && <section className="status-block">
+        <h3>{guidance?.ended ? 'Semester ended' : currentTerm ? 'No subjects yet' : 'No active semester'}</h3>
+        {currentTerm && !guidance?.ended
+          ? <Button onClick={() => setShowSubjectModal(true)}><Plus />Add Subject</Button>
+          : <Button onClick={() => setShowSemesterModal(true)}><Plus />New Term</Button>}
       </section>}
       {focus && currentTerm && (guidance?.ended ? (
         <details>
@@ -204,7 +206,7 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
         </ul>
       </section>}
 
-      {guidance && <section className="panel space-y-3 sm:p-6" aria-label="Semester attendance">
+      {focus && guidance && <section className="panel space-y-3 sm:p-6" aria-label="Semester attendance">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
           <span className="font-medium text-muted-foreground">{guidance.timing}</span>
           <Button variant="link" className="px-0" onClick={() => onNavigateTab?.('planner')}>
@@ -214,10 +216,9 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
         <h3 className="text-xl font-bold tracking-tight">{guidance.summary}</h3>
         {guidance.detail && <p className="max-w-2xl wrap-anywhere text-sm leading-relaxed">{guidance.detail}</p>}
         {guidance.note && <p className="text-sm text-muted-foreground">{guidance.note}</p>}
-        {(guidance.focus || guidance.note || guidance.ended || !focus) && <div className="flex flex-wrap gap-2">
+        {(guidance.focus || guidance.note || guidance.ended) && <div className="flex flex-wrap gap-2">
           {guidance.focus && <Button variant="outline" onClick={() => openSubject(guidance.focus!.id)}>Review subject <ArrowRight /></Button>}
           {guidance.note && <Button variant="outline" onClick={() => onNavigateTab?.('vault')}>Review certificates</Button>}
-          {!focus && !guidance.ended && <Button onClick={() => setShowSubjectModal(true)}><Plus />Add Subject</Button>}
           {guidance.ended && <Button onClick={() => setShowSemesterModal(true)}><Plus />New term</Button>}
         </div>}
       </section>}
@@ -238,9 +239,9 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
                 <CloudUpload className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-semibold text-sm">Offline Attendance Data Detected</h4>
+                <h4 className="font-semibold text-sm">Offline attendance</h4>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  These attendance records are saved in this browser. Sync them to access them on other devices.
+                  Saved in this browser only.
                 </p>
                 {migrationStatus && (
                   <p className="text-xs font-medium text-blue-600 mt-1">{migrationStatus}</p>
@@ -254,7 +255,7 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
               className="shrink-0 gap-1.5 text-xs"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {isMigrating ? 'Syncing...' : 'Sync to My Account'}
+              {isMigrating ? 'Syncing...' : 'Sync to account'}
             </Button>
           </CardContent>
         </Card>

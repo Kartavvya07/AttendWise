@@ -464,8 +464,7 @@ export function SubjectDetail({ subjectId, onBack, onRefreshParent }: Props) {
           <DialogContent>
             <DialogHeader><DialogTitle>Correct session outcome</DialogTitle></DialogHeader>
             <p className="text-xs text-muted-foreground">
-              Session: <strong>{format(parseISO(correctingSession.sessionDate), 'dd/MM/yyyy')}</strong>.
-              All corrections are logged to the audit history.
+              Session: <strong>{format(parseISO(correctingSession.sessionDate), 'dd/MM/yyyy')}</strong>
             </p>
 
             {correctingSession.notes && <p className="wrap-anywhere text-sm">{correctingSession.notes}</p>}

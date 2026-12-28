@@ -38,7 +38,7 @@ export function AttendanceCheck({ term, compact = false }: { term: ServerSemeste
           {saving ? 'Saving…' : 'Save timing'}
         </Button>
       </div>
-      {!compact && <p className="text-muted-foreground">Applies to all subjects in {term.name}. Use your college’s attendance policy.</p>}
+      {!compact && <p className="text-muted-foreground">All subjects in {term.name}</p>}
       {error && <p role="alert">{error}</p>}
     </form>
   );

@@ -55,18 +55,17 @@ export function termGuidance(today: string, cutoff: string, subjects: Subject[],
   const focus = below.find(s => !s.isPercentageOnly && (remaining?.get(s.id) ?? 0) > 0)
     ?? below.find(s => !s.isPercentageOnly) ?? below[0] ?? known.find(s => !s.isPercentageOnly && s.canMiss < (s.unitWeight || 1) && remaining?.get(s.id));
   let detail = '';
-  if (!subjects.length) detail = days < 0 ? 'Start a new term when your next semester begins.' : 'Add your first subject to track attendance through ' + date + '.';
-  else if (focus) {
+  if (focus) {
     const left = remaining?.get(focus.id);
     const required = focus.requiredThreshold;
     const weight = focus.unitWeight || 1;
     const mustAttend = left ? Math.ceil(((focus.total + left * weight) * Math.round(required * 100) - 10000 * focus.attended) / (10000 * weight)) : 0;
     const current = focus.name + ' is at ' + Number(focus.percentage.toFixed(1)) + '% against a ' + required + '% requirement.';
     if (days < 0) detail = current + ' Check your recorded absences against the college portal.';
-    else if (focus.isPercentageOnly) detail = current + ' Add class totals to calculate what you need.';
+    else if (focus.isPercentageOnly) detail = current;
     else if (!below.length) detail = 'Attend the next ' + focus.name + ' class to stay at or above ' + required + '%.';
     else if (!remaining) detail = current + ' The remaining schedule is unavailable.';
-    else if (left === undefined) detail = current + ' Add this subject to your timetable to check what’s possible.';
+    else if (left === undefined) detail = current + ' No timetable entries.';
     else if (!left) detail = current + ' No unmarked classes remain on your timetable for this subject.';
     else if (mustAttend > left) {
       const best = 100 * (focus.attended + left * weight) / (focus.total + left * weight);
@@ -79,12 +78,11 @@ export function termGuidance(today: string, cutoff: string, subjects: Subject[],
         'Attend at least ' + mustAttend + ' of the ' + left + ' remaining ' + focus.name + ' classes';
       detail = action + ' to finish at or above ' + required + '%.';
     }
-  } else if (days < 0) {
-    detail = known.length ? 'Your totals include records through the last working day.' : 'You can still add records dated on or before ' + date + '.';
-  } else if (!known.length) detail = 'Record a class or add your starting totals to see your progress.';
-  else if (days === 0) detail = 'Check that you’ve marked all of today’s classes.';
-  else if (missing) detail = '';
-  else if (remaining && known.every(s => remaining.has(s.id) && !remaining.get(s.id))) detail = 'All scheduled classes through ' + date + ' are accounted for.';
+  } else if (days < 0 && !known.length && subjects.length) {
+    detail = 'Records accepted through ' + date + '.';
+  } else if (days > 0 && known.length && !missing && remaining && known.every(s => remaining.has(s.id) && !remaining.get(s.id))) {
+    detail = 'All scheduled classes through ' + date + ' are accounted for.';
+  }
   const note = focus?.pending && focus.percentage < focus.requiredThreshold && focus.projected >= focus.requiredThreshold
     ? 'If your pending attendance is granted, ' + focus.name + ' would rise to ' + Number(focus.projected.toFixed(1)) + '%.'
     : '';

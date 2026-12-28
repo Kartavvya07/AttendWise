@@ -120,15 +120,14 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
       {stats.length === 0 ? (
         <div className="status-block">
           <BookOpen className="size-7" />
-          <h3>No subjects in {activeSemesterName || 'this semester'}</h3>
-          <p>{activeSemesterId ? 'Add a subject to start tracking your attendance.' : 'Set up your semester first to start tracking attendance.'}</p>
+          <h3>{activeSemesterId ? 'No subjects yet' : 'No active semester'}</h3>
           {activeSemesterId ? <Button onClick={() => setShowSubjectModal(true)}><Plus />Add Subject</Button>
             : <Button onClick={() => onNavigateTab?.('dashboard')}>Go to setup</Button>}
         </div>
       ) : filteredStats.length === 0 ? (
         <Card className="border-solid">
           <CardContent className="flex flex-col items-center justify-center p-8 text-center text-xs text-muted-foreground">
-            No subjects match the selected filter. <Button variant="ghost" onClick={() => setStatusFilter('all')}>Show all</Button>
+            No matches. <Button variant="ghost" onClick={() => setStatusFilter('all')}>Show all</Button>
           </CardContent>
         </Card>
       ) : (

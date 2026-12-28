@@ -4,7 +4,6 @@ import { useAuth } from '@/src/context/AuthContext';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -133,11 +132,6 @@ export function AuthModal({ isOpen, onClose, defaultMode = 'login' }: AuthModalP
               {mode === 'login' ? 'Sign In to AttendWise' : 'Create AttendWise Account'}
             </DialogTitle>
           </div>
-          <DialogDescription>
-            {mode === 'login'
-              ? 'Enter your academic email and password to access your attendance vault.'
-              : 'Sign up to safely track your college attendance and manage certificates.'}
-          </DialogDescription>
         </DialogHeader>
 
         {(localError || error) && (

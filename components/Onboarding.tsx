@@ -13,9 +13,9 @@ type Subject = ImportedAttendance['subjects'][number];
 type Draft = { id: string; name: string; code: string; type: NonNullable<Subject['type']>; requiredThreshold: string; attended: string; total: string; percentage: string };
 
 const methods = [
-  { id: 'manual', icon: PencilLine, title: 'Enter manually', description: 'Add your subjects and any attendance you already know.' },
-  { id: 'file', icon: FileUp, title: 'Import a file', description: 'Bring an Excel, CSV, TSV, JSON, or PDF attendance export.' },
-  { id: 'screenshots', icon: ScanLine, title: 'Scan screenshots', description: 'Import subject names and attendance from your college portal.' },
+  { id: 'manual', icon: PencilLine, title: 'Enter manually' },
+  { id: 'file', icon: FileUp, title: 'Import a file' },
+  { id: 'screenshots', icon: ScanLine, title: 'Scan screenshots' },
 ] as const;
 
 function subjectDraft(subject?: Subject): Draft {
@@ -163,21 +163,18 @@ export function Onboarding({ semester: initialSemester, extractionAvailable, onD
         <h2 id="onboarding-title" className="page-heading">
           {step === 'choose' ? 'Set up your semester' : step === 'upload' ? methods.find((method) => method.id === source)?.title : 'Review your semester'}
         </h2>
-        <p className="mt-2 max-w-xl text-sm text-muted-foreground sm:text-base">
-          {step === 'choose' ? 'Add your subjects and current attendance to build your dashboard.'
-            : step === 'review' ? 'Check your semester dates and attendance before creating your dashboard.'
-            : source === 'file' ? 'Choose an attendance export from your college portal.' : 'Upload the pages that show your subject names and attendance.'}
-        </p>
       </header>
 
       <div className="space-y-6 p-4 sm:p-7">
         {step === 'choose' && (
           <div className="divide-y divide-border/30 border-y border-border/30">
-            {methods.filter(({ id }) => id !== 'screenshots' || extractionAvailable).map(({ id, icon: Icon, title, description }) => (
+            {methods.filter(({ id }) => id !== 'screenshots' || extractionAvailable).map(({ id, icon: Icon, title }) => (
               <button key={id} type="button" disabled={busy} onClick={() => selectMethod(id)}
                 className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-2 py-4 text-start hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:gap-4 sm:px-4">
                 <span className="grid size-10 place-items-center rounded-lg bg-secondary text-teal-900"><Icon className="size-5" aria-hidden="true" /></span>
-                <span><span className="block font-semibold">{title}</span><span className="block text-sm text-muted-foreground">{description}</span></span>
+                <span className="font-semibold">{title}
+                  {id === 'file' && <span className="block text-sm font-normal text-muted-foreground">Excel, CSV, TSV, JSON{extractionAvailable && ', PDF'}</span>}
+                </span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </button>
             ))}
@@ -186,13 +183,11 @@ export function Onboarding({ semester: initialSemester, extractionAvailable, onD
 
         {step === 'upload' && (
           <form id="setup-data" onSubmit={importFiles} className="space-y-4">
-            {source === 'screenshots' && (
+            {source === 'screenshots' && !extractionAvailable && (
               <div className="flex gap-3">
                 <ScanLine className="mt-2 size-5 shrink-0" aria-hidden="true" />
                 <p className="rounded-lg bg-secondary px-4 py-3 text-sm">
-                  {extractionAvailable
-                    ? 'I’ll pull out the subjects and attendance I can read. You can correct the details before saving.'
-                    : 'The AI assistant is currently unavailable. You can import an Excel, CSV, TSV, or JSON file or add your attendance manually.'}
+                  The AI assistant is currently unavailable. You can import an Excel, CSV, TSV, or JSON file or add your attendance manually.
                 </p>
               </div>
             )}
@@ -244,7 +239,7 @@ export function Onboarding({ semester: initialSemester, extractionAvailable, onD
 
               <div className="space-y-3 border-t pt-5">
                 <h3 className="text-lg font-bold">Subjects</h3>
-                <p className="text-sm text-muted-foreground">Add at least one subject. If classes have already started, enter your attendance so far.</p>
+                <p className="text-sm text-muted-foreground">At least one subject required.</p>
                 {rows.map((row, index) => (
                   <fieldset key={row.id} className="min-w-0 space-y-2 rounded-md border border-border/30 px-3 pb-3">
                     <legend className="px-1 text-sm font-semibold">Subject {index + 1}</legend>
