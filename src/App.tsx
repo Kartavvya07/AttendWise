@@ -95,15 +95,25 @@ const navItem = 'flex min-h-12 min-w-14 grow flex-col items-center justify-cente
 const navButton = navItem + ' cursor-pointer text-muted-foreground hover:bg-muted focus-visible:outline-2 aria-[current=page]:bg-secondary aria-[current=page]:text-teal-950 aria-[current=page]:shadow-[inset_0_-2px_#176d66]';
 
 function MainNavigation({ active, navigate }: { active: string; navigate: (id: string) => void }) {
+  const navigation = useRef<HTMLElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(0);
 
   useLayoutEffect(() => {
+    const nav = navigation.current!;
+    const mobile = window.matchMedia('(width < 640px)');
+    const root = document.documentElement;
     const bar = row.current!;
     const sample = measure.current!;
     // Measure the actual labels so font loading, zoom and rotation all update the menu.
     const fit = () => {
+      if (mobile.matches) {
+        root.style.setProperty('--mobile-nav-height', nav.offsetHeight + 'px');
+        setCount(3);
+        return;
+      }
+      root.style.removeProperty('--mobile-nav-height');
       const widths = Array.from(sample.children, (item: Element) => item.getBoundingClientRect().width);
       const moreWidth = widths.pop()!;
       const gap = parseFloat(getComputedStyle(bar).columnGap);
@@ -117,15 +127,21 @@ function MainNavigation({ active, navigate }: { active: string; navigate: (id: s
     };
     fit();
     const observer = new ResizeObserver(fit);
+    observer.observe(nav, { box: 'border-box' });
     observer.observe(bar);
     for (const item of sample.children) observer.observe(item);
-    return () => observer.disconnect();
+    mobile.addEventListener('change', fit);
+    return () => {
+      observer.disconnect();
+      mobile.removeEventListener('change', fit);
+      root.style.removeProperty('--mobile-nav-height');
+    };
   }, []);
 
   const overflow = pages.slice(count);
   const current = overflow.find(page => page.id === active);
   return (
-    <nav aria-label="Main navigation" className="mb-4 sm:mb-8">
+    <nav ref={navigation} aria-label="Main navigation" className="main-navigation mb-4 sm:mb-8">
       <div className="relative rounded-xl border border-slate-400 bg-card p-1.5">
         <div aria-hidden="true" className="invisible absolute inset-0 overflow-hidden">
           <div ref={measure} className="flex w-max">
@@ -134,7 +150,7 @@ function MainNavigation({ active, navigate }: { active: string; navigate: (id: s
             ))}
           </div>
         </div>
-        <div ref={row} className="flex gap-1">
+        <div ref={row} className="nav-row flex gap-1">
           {pages.slice(0, count).map(({ id, label, icon: Icon }) => (
             <button key={id} type="button" className={navButton} aria-current={active === id ? 'page' : undefined} onClick={() => navigate(id)}>
               <Icon className="size-5" />{label}
@@ -242,6 +258,7 @@ function MainContent() {
             <MainNavigation active={activeTab} navigate={id => {
               setSelectedSubjectId(null);
               setActiveTab(id);
+              if (window.matchMedia('(width < 640px)').matches) window.scrollTo(0, 0);
             }} />
 
             {activeTab === 'dashboard' && <div className="text-sm">

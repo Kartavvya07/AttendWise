@@ -260,6 +260,28 @@ button:enabled,select:enabled {cursor:pointer}
 [data-slot="dialog-content"] button[type="submit"] {min-width:100px}
 :is(.subnav,.page-header) > * {min-width:0;overflow-wrap:anywhere}
 
+@media (width < 640px) {
+  html:has(.main-navigation) { scroll-padding-bottom: var(--mobile-nav-height); }
+  .app-shell:has(.main-navigation) {
+    padding-bottom: calc(var(--mobile-nav-height, 0px) + var(--app-gutter));
+  }
+  .main-navigation {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    margin: 0;
+    background: var(--background);
+    padding: .5rem max(.5rem, env(safe-area-inset-right))
+      calc(.5rem + env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+  }
+  .main-navigation .nav-row > button {
+    min-width: 0;
+    padding-inline: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .subject-chart button {
   display: flex;
   flex-wrap: wrap;

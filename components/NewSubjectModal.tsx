@@ -129,16 +129,15 @@ export function NewSubjectModal({
               />
             </div>
             <div>
-              <label htmlFor="subject-weight" className="text-xs font-medium block mb-1">Unit weight</label>
+              <label htmlFor="subject-weight" className="text-xs font-medium block mb-1">Units per class</label>
               <input id="subject-weight" type="number" min="1" max="5" required value={unitWeight}
                 onChange={e => setUnitWeight(Number(e.target.value))}
                 className="w-full rounded-md border bg-background px-3 py-2 text-sm" />
             </div>
           </div>
-          <p className="text-sm text-muted-foreground">Unit weight counts each new class as 1 attendance unit, or 2 if your college counts a double period twice.</p>
 
           <fieldset>
-            <legend className="text-sm font-medium">Subject color on this device</legend>
+            <legend className="text-sm font-medium">Color</legend>
             <div className="flex flex-wrap gap-1">
               {COLORS.map((color,index) => (
                 <label key={color} className="relative grid size-11 cursor-pointer place-items-center">

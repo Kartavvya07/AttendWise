@@ -106,10 +106,10 @@ export function Subjects({ onNavigateTab }: SubjectsProps) {
         </DialogContent>
       </Dialog>
       {stats.length > 0 && (
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter subjects">
+        <div className="flex gap-1 sm:flex-wrap" role="group" aria-label="Filter subjects">
           {(['all', ...Object.keys(levels)] as ('all' | Level)[]).map(key => {
             const count = key === 'all' ? stats.length : stats.filter(s => level(s) === key).length;
-            return count > 0 && <button key={key} className="filter" aria-pressed={key === statusFilter} onClick={() => setStatusFilter(key)}>
+            return count > 0 && <button key={key} className="filter max-sm:grow max-sm:px-1 max-sm:text-xs" aria-pressed={key === statusFilter} onClick={() => setStatusFilter(key)}>
               {key === 'all' ? 'All' : levels[key].label} ({count})
             </button>;
           })}
