@@ -55,14 +55,14 @@ function Gallery({ certificates, initialId, onDismiss }: ViewerProps) {
         <a href={url} download={current.documentOriginalName || true} aria-label="Download certificate" className={control}><Download className="size-5" /></a>
       </div>
       <div key={current.id} className="contents">
-        <ViewerBody url={url} pdf={pdf} title={current.eventName} onDismiss={onDismiss} />
+        <ViewerBody url={url} pdf={pdf} title={current.eventName} onDismiss={onDismiss} onSwipe={multiple ? move : undefined} />
       </div>
     </Primitive.Popup>
   );
 }
 
-function ViewerBody({ url, pdf, title, onDismiss }: {
-  url: string; pdf: boolean; title: string; onDismiss: () => void;
+function ViewerBody({ url, pdf, title, onDismiss, onSwipe }: {
+  url: string; pdf: boolean; title: string; onDismiss: () => void; onSwipe?: (step: number) => void;
 }) {
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
@@ -71,6 +71,8 @@ function ViewerBody({ url, pdf, title, onDismiss }: {
   const [failed, setFailed] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const area = useRef<HTMLDivElement>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const canSwipe = onSwipe && zoom <= 100;
 
   useEffect(() => {
     if (!pdf) return;
@@ -120,6 +122,20 @@ function ViewerBody({ url, pdf, title, onDismiss }: {
   const paper = 'm-auto h-auto max-w-none shrink-0 shadow-xl';
   return <>
     <div ref={area} className="flex min-h-0 flex-1 overflow-auto overscroll-contain [container-type:size]"
+      style={{ touchAction: canSwipe ? 'pan-y pinch-zoom' : 'auto' }}
+      onTouchStart={({ touches }) => {
+        swipeStart.current = canSwipe && touches.length === 1 && (window.visualViewport?.scale ?? 1) <= 1
+          ? { x: touches[0].clientX, y: touches[0].clientY } : null;
+      }}
+      onTouchCancel={() => { swipeStart.current = null; }}
+      onTouchEnd={({ changedTouches, touches }) => {
+        const start = swipeStart.current;
+        swipeStart.current = null;
+        if (!start || !canSwipe || touches.length) return;
+        const dx = changedTouches[0].clientX - start.x;
+        const dy = changedTouches[0].clientY - start.y;
+        if (Math.abs(dx) >= 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) onSwipe(dx < 0 ? 1 : -1);
+      }}
       onClick={event => { if (event.target === event.currentTarget) onDismiss(); }}>
       {failed ? <p role="alert" className="m-auto">Preview unavailable</p> : <>
         {!ratio && <Loader2 role="status" aria-label="Loading preview" className="absolute inset-0 m-auto motion-safe:animate-spin" />}
