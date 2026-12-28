@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import crypto from 'node:crypto';
+import { env } from '../config/env.js';
 import request from 'supertest';
 import { app } from '../app.js';
 import { pool } from '../db/client.js';
@@ -23,6 +25,39 @@ describe('Authentication API Lifecycle & Security', () => {
   afterAll(async () => {
     // Graceful teardown of connection pool
     await pool.end();
+  });
+
+  it('replaces an unverified password and revokes prior sessions only on the first verified Google sign-in', async () => {
+    const email = `google_${uniqueSuffix}@example.test`;
+    const registered = await request(app).post('/api/auth/register').send({ ...testUser, email }).expect(201);
+    const login = await request(app).post('/api/auth/login').send({ email, password: testUser.password }).expect(200);
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const iat = Math.floor(Date.now() / 1000);
+    const content = encode({ alg: 'RS256', kid: 'test' }) + '.' + encode({
+      email, email_verified: true, sub: 'test', aud: 'test-client', iss: 'accounts.google.com', iat, exp: iat + 600,
+    });
+    const credential = content + '.' + crypto.sign('RSA-SHA256', Buffer.from(content), privateKey).toString('base64url');
+    const originalClient = env.GOOGLE_CLIENT_ID;
+    env.GOOGLE_CLIENT_ID = 'test-client';
+    const keys = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'test' }],
+    }));
+    try {
+      const google = await request(app).post('/api/auth/google').send({ credential }).expect(200);
+      expect(google.body.user.id).toBe(registered.body.user.id);
+      expect(google.body.user).not.toHaveProperty('passwordHash');
+      const { rows } = await pool.query('SELECT password_hash FROM users WHERE id = $1', [google.body.user.id]);
+      expect(rows[0].password_hash).toMatch(/^google:[a-f0-9]{64}$/);
+      for (const old of [registered, login]) {
+        await request(app).get('/api/auth/me').set('Cookie', old.headers['set-cookie'][0]).expect(401);
+      }
+      await request(app).post('/api/auth/google').send({ credential }).expect(200);
+      await request(app).get('/api/auth/me').set('Cookie', google.headers['set-cookie'][0]).expect(200);
+    } finally {
+      keys.mockRestore();
+      env.GOOGLE_CLIENT_ID = originalClient;
+    }
   });
 
   it('rejects registration with invalid email or short password', async () => {

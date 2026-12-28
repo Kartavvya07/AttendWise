@@ -253,6 +253,26 @@ describe('Workstream 4: Academic Calendar & Holidays Integration Tests', () => {
   });
 
   describe('Individual Class Cancellations', () => {
+    it('matches subject cancellations by optional period across inclusive date ranges', async () => {
+      const cancel = (eventDate: string, periodNumber?: number, endDate?: string) =>
+        request(app).post('/api/calendar/events').set('Cookie', cookieA).send({
+          semesterId: semesterA1Id, subjectId: subjectMathId, eventType: 'class_cancellation',
+          name: 'Math cancelled', eventDate, periodNumber, endDate,
+        }).expect(201);
+      const expected = async (date: string) => {
+        const res = await request(app).get(`/api/calendar/expected-sessions?semesterId=${semesterA1Id}&date=${date}`)
+          .set('Cookie', cookieA).expect(200);
+        return res.body.expectedSessions.map((s: { subjectId: string }) => s.subjectId);
+      };
+      await cancel('2026-11-30', 2);
+      expect(await expected('2026-11-30')).toEqual([subjectMathId, subjectPhysicsId]);
+      await cancel('2026-12-01', 1, '2026-12-14');
+      expect(await expected('2026-12-07')).toEqual([subjectPhysicsId]);
+      expect(await expected('2026-12-14')).toEqual([subjectPhysicsId]);
+      await cancel('2026-10-26');
+      expect(await expected('2026-10-26')).toEqual([subjectPhysicsId]);
+    });
+
     it('individual class cancellation suppresses only that slot, preserving other classes on the same day', async () => {
       // On 2026-11-23 (Monday), cancel only Math (period 1)
       const cancelRes = await request(app)

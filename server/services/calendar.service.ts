@@ -70,16 +70,17 @@ export async function isDateSuppressed(
   return { suppressed: false };
 }
 
-/**
- * Retrieves the set of timetable entry IDs that have individual cancellations for a date.
- */
-export async function getCancelledTimetableEntryIds(
+async function getClassCancellations(
   userId: string,
   semesterId: string,
   dateStr: string
-): Promise<Set<string>> {
-  const cancellations = await db
-    .select({ timetableEntryId: calendarEvents.timetableEntryId })
+) {
+  return db
+    .select({
+      timetableEntryId: calendarEvents.timetableEntryId,
+      subjectId: calendarEvents.subjectId,
+      periodNumber: calendarEvents.periodNumber,
+    })
     .from(calendarEvents)
     .where(
       and(
@@ -97,14 +98,6 @@ export async function getCancelledTimetableEntryIds(
         eq(calendarEvents.eventType, 'class_cancellation')
       )
     );
-
-  const cancelledSet = new Set<string>();
-  for (const c of cancellations) {
-    if (c.timetableEntryId) {
-      cancelledSet.add(c.timetableEntryId);
-    }
-  }
-  return cancelledSet;
 }
 
 /**
@@ -126,8 +119,8 @@ export async function getExpectedSessionsForDate(
   const d = new Date(dateStr + 'T00:00:00Z');
   const dayOfWeek = d.getUTCDay();
 
-  // 3. Fetch cancelled slot IDs for this date
-  const cancelledIds = await getCancelledTimetableEntryIds(userId, semesterId, dateStr);
+  // 3. Fetch slot and subject cancellations for this date
+  const cancellations = await getClassCancellations(userId, semesterId, dateStr);
 
   // 4. Fetch timetable entries for this day
   const entries = await db
@@ -158,7 +151,10 @@ export async function getExpectedSessionsForDate(
 
   // Exclude cancelled timetable entries and archived subjects
   return entries
-    .filter((e) => !e.isSubjectArchived && !cancelledIds.has(e.timetableEntryId))
+    .filter((e) => !e.isSubjectArchived && !cancellations.some(c =>
+      c.timetableEntryId ? c.timetableEntryId === e.timetableEntryId :
+        c.subjectId === e.subjectId && (!c.periodNumber || c.periodNumber === e.periodNumber)
+    ))
     .map((e) => ({
       timetableEntryId: e.timetableEntryId,
       semesterId: e.semesterId,

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
-import { eq } from 'drizzle-orm';
+import { and, eq, notLike } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { db } from '../db/client.js';
 import { users, sessions, semesters } from '../db/schema/index.js';
@@ -98,7 +98,15 @@ authRouter.post('/google', authLimiter, async (req: Request, res: Response) => {
     }
     const rawToken = generateSessionToken();
     const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
-    await db.insert(sessions).values({ id: hashSessionToken(rawToken), userId: user.id, expiresAt });
+    await db.transaction(async tx => {
+      // Only the first verified Google sign-in replaces an unverified password.
+      const [converted] = await tx.update(users)
+        .set({ passwordHash: `google:${crypto.randomBytes(32).toString('hex')}` })
+        .where(and(eq(users.id, user.id), notLike(users.passwordHash, 'google:%')))
+        .returning({ id: users.id });
+      if (converted) await tx.delete(sessions).where(eq(sessions.userId, user.id));
+      await tx.insert(sessions).values({ id: hashSessionToken(rawToken), userId: user.id, expiresAt });
+    });
     res.cookie(SESSION_COOKIE_NAME, rawToken, getSessionCookieOptions(expiresAt));
     return res.status(200).json({ user });
   } catch (error) {
