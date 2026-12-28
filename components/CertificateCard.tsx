@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
+import { Dialog, DialogTrigger } from './ui/dialog';
+import { CertificateViewer } from './CertificateViewer';
 import { format, parseISO } from 'date-fns';
 import type { CertificateItem } from './CertificationVault';
 import type { CertificateSession } from '@/lib/certificateAttendance';
@@ -61,6 +63,7 @@ function CertificatePreview({ url, pdf }: { url: string; pdf: boolean }) {
 
 export function CertificateCard({cert, linked, updating, onManage, onLink, onAttendance, onPoints}: Props) {
   const [open, setOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [points, setPoints] = useState('');
   function changeOpen(next: boolean) {
@@ -80,10 +83,14 @@ export function CertificateCard({cert, linked, updating, onManage, onLink, onAtt
       {file && <CertificatePreview url={url} pdf={pdf} />}
       <div className="col-start-1 row-start-2 flex min-h-24 flex-col gap-3 p-4">
         <h3 className="pe-9 text-start">
-          {file ? <a href={url} target="_blank" rel="noopener noreferrer"
-            aria-label={'Open certificate for ' + cert.eventName} className="after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-teal-700">
-            {title}
-          </a> : title}
+          {file ? <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+            <DialogTrigger aria-label={'Open certificate for ' + cert.eventName}
+              className="text-start after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-teal-700">
+              {title}
+            </DialogTrigger>
+            <CertificateViewer url={url} pdf={pdf} title={cert.eventName} filename={cert.documentOriginalName}
+              onDismiss={() => setPreviewOpen(false)} />
+          </Dialog> : title}
         </h3>
         <div className="mt-auto flex flex-wrap items-end justify-between gap-3 text-sm tabular-nums">
           <span className="text-muted-foreground">{date ? dateLabel(date) : 'Date unavailable'}

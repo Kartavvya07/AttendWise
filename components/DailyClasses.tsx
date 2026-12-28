@@ -11,7 +11,6 @@ import {
   Ban,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   Ellipsis,
   Loader2,
   AlertCircle,
@@ -58,7 +57,6 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
   const [markingError, setMarkingError] = useState<string | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [entryToEdit, setEntryToEdit] = useState<ServerTimetableEntry | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const dayOfWeek = selectedDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
@@ -184,11 +182,12 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
     }
   };
 
-  const markAll = async (status: 'Present' | 'Absent' | 'Cancelled') => {
+  const activeClasses = displayClasses.filter(schedule => getLogForSchedule(schedule)?.status !== 'Cancelled');
+  const markAll = async (status: 'Present' | 'Absent') => {
     setMarkingError(null);
     try {
       await Promise.all(
-        displayClasses.map((schedule) =>
+        activeClasses.map((schedule) =>
           logAttendance(schedule.id, schedule.subjectId, status, selectedDate)
         )
       );
@@ -212,7 +211,7 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
               </p>
             )}
           </div>
-          {!ended && !isLoadingExpected && !isSuppressed && displayClasses.length > 0 && (
+          {!ended && !isLoadingExpected && !isSuppressed && activeClasses.length > 0 && (
             <div className="flex items-center gap-1">
               <Button size="sm" onClick={() => markAll('Present')}><Check /> All present</Button>
               <Menu.Root>
@@ -323,21 +322,24 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
               const isLab = schedule.sessionType === 'Lab' || subj?.type === 'Lab' || subjectName.toLowerCase().includes('lab');
 
               const key = dateStr + schedule.id + schedule.periodNumber;
-              const isOpen = expanded === key;
+              const cancelled = existingLog?.status === 'Cancelled';
+              const mark = (status: 'Present' | 'Absent' | 'Cancelled') =>
+                handleLogAttendance(schedule.id, schedule.subjectId, status);
               return (
-                <div key={key} className="border-t py-3">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
-                    <button
-                      className="flex min-h-10 min-w-0 flex-1 items-center gap-3 text-start"
-                      aria-expanded={isOpen}
-                      onClick={() => setExpanded(isOpen ? null : key)}
-                    >
-                      <span className="text-sm tabular-nums text-muted-foreground">{schedule.startTime.slice(0,5)}</span>
-                      <span className="min-w-0 flex-1 wrap-anywhere font-medium">{subjectName}{isLab && ' · Lab'}</span>
-                      {existingLog?.status === 'Cancelled' && <span className="text-xs text-muted-foreground">Cancelled</span>}
-                      <ChevronDown className={cn('size-4 shrink-0 transition-transform', isOpen && 'rotate-180')} />
-                    </button>
-                    <div role="group" aria-label={subjectName} className="grid grid-cols-2 gap-2">
+                <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-t py-3 sm:grid-cols-[minmax(0,1fr)_15rem_auto]">
+                  <div className="flex min-w-0 items-baseline gap-3">
+                    <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{schedule.startTime.slice(0,5)}</span>
+                    <span className="min-w-0 wrap-anywhere font-medium">
+                      {subjectName}{isLab && ' · Lab'}
+                      {schedule.room && <span className="ms-2 inline-block max-w-full text-xs font-normal text-muted-foreground">{schedule.room}</span>}
+                    </span>
+                  </div>
+                  {cancelled ? (
+                    <span className="col-span-full flex min-h-10 items-center justify-center gap-2 rounded-lg bg-muted text-sm font-medium text-muted-foreground sm:col-span-1">
+                      <Ban className="size-4" />Cancelled
+                    </span>
+                  ) : (
+                    <div role="group" aria-label={subjectName} className="col-span-full grid grid-cols-2 gap-2 sm:col-span-1">
                       {(['Present', 'Absent'] as const).map(status => {
                         const selected = existingLog?.status === status;
                         const present = status === 'Present';
@@ -347,7 +349,7 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
                             className={cn('min-h-11 gap-1.5 sm:min-w-28', selected && (present
                               ? 'bg-emerald-800 hover:bg-emerald-900 text-white'
                               : 'bg-rose-800 hover:bg-rose-900 text-white'))}
-                            onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, status)}
+                            onClick={() => mark(status)}
                           >
                             <Icon className={selected ? '' : present ? 'text-emerald-700' : 'text-rose-600'} />
                             {status}
@@ -355,29 +357,11 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
                         );
                       })}
                     </div>
-                  </div>
-                  {isOpen && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {schedule.room && <p className="me-auto text-xs text-muted-foreground">{schedule.room}</p>}
-                      <Button
-                        size="sm"
-                        aria-pressed={existingLog?.status === 'Cancelled'} variant={existingLog?.status === 'Cancelled' ? 'default' : 'outline'}
-                        className={cn(
-                          'text-xs gap-1.5',
-                          existingLog?.status === 'Cancelled' &&
-                            'bg-gray-600 hover:bg-gray-700 text-white border-gray-600'
-                        )}
-                        onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, 'Cancelled')}
-                      >
-                        <Ban className="w-3.5 h-3.5" />
-                        Cancelled
-                      </Button>
-
-                      <div className="ms-auto">
-                        <ClassMenu name={subjectName} confirming={deletingId === schedule.id} edit={() => handleOpenEdit(schedule)} remove={() => handleDelete(schedule.id)} />
-                      </div>
-                    </div>
                   )}
+                  <div className="max-sm:col-start-2 max-sm:row-start-1">
+                    <ClassMenu name={subjectName} confirming={deletingId === schedule.id} attendance={{ cancelled, mark }}
+                      edit={() => handleOpenEdit(schedule)} remove={() => handleDelete(schedule.id)} />
+                  </div>
                 </div>
               );
             })}

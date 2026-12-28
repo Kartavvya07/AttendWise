@@ -4,16 +4,27 @@ import { certificateDates } from './certificateDates';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-export async function renderCertificatePreview(url: string, canvas: HTMLCanvasElement, signal: AbortSignal) {
+export async function openCertificatePdf(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error('Certificate unavailable');
   const data = await response.arrayBuffer();
   signal.throwIfAborted();
   const task = getDocument({ data });
-  const cancel = () => { void task.destroy(); };
-  signal.addEventListener('abort', cancel);
+  const close = () => { void task.destroy(); };
+  signal.addEventListener('abort', close, { once: true });
   try {
-    const pdf = await task.promise;
+    return await task.promise;
+  } catch (error) {
+    if (!signal.aborted) close();
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', close);
+  }
+}
+
+export async function renderCertificatePreview(url: string, canvas: HTMLCanvasElement, signal: AbortSignal) {
+  const pdf = await openCertificatePdf(url, signal);
+  try {
     const page = await pdf.getPage(1);
     signal.throwIfAborted();
     const { width, height } = page.getViewport({ scale: 1 });
@@ -22,8 +33,7 @@ export async function renderCertificatePreview(url: string, canvas: HTMLCanvasEl
     canvas.height = Math.ceil(viewport.height);
     await page.render({ canvas, viewport }).promise;
   } finally {
-    signal.removeEventListener('abort', cancel);
-    if (!signal.aborted) await task.destroy();
+    await pdf.loadingTask.destroy();
   }
 }
 
