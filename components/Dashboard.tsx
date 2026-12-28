@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, type CSSProperties } from 'react';
 import { format, parseISO } from 'date-fns';
 import type { CalendarEventItem } from './CalendarPlanner';
 import { remainingClasses, termGuidance } from '@/lib/termGuidance';
@@ -165,13 +165,18 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
           </div>
         </div>
         {stats.some(s => s.pending > 0) && <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-          <span><span className="me-2 inline-block size-3 rounded-full bg-emerald-700" />Current</span>
           <span><span className="me-2 inline-block size-3 rounded-full bg-blue-500" />Pending certificate</span>
         </div>}
         {creditError && <p role="alert">Certificate updates unavailable. Showing recorded attendance only.</p>}
         <ul className="subject-chart">
           {stats.map((s, index) => {
-            const unknown = level(s) === 'unknown';
+            const status = level(s);
+            const unknown = status === 'unknown';
+            const weight = s.unitWeight || 1;
+            const advice = unknown ? 'No records' : s.isPercentageOnly ? 'Add class counts'
+              : s.needed == null ? 'Target out of reach'
+              : s.needed > 0 ? `Attend next ${Math.ceil(s.needed / weight)}`
+              : `Can miss ${Math.floor(s.canMiss / weight)}`;
             return (
               <li key={s.id}>
                 <button title={s.name} onClick={() => openSubject(s.id)}>
@@ -185,10 +190,13 @@ export function Dashboard({ onNavigateTab, openAuth }: DashboardProps) {
                   </span>
                   <span aria-hidden="true" className="chart-track bg-muted">
                     <span className="chart-fill" style={{ animationDelay: Math.min(index, 6) * 35 + 'ms' }}>
-                      <span className="bg-emerald-700" style={{ flexBasis: (unknown ? 0 : s.percentage) + '%' }} />
+                      <span className={levels[status].bar} style={{ flexBasis: (unknown ? 0 : s.percentage) + '%' }} />
                       {s.pending > 0 && <span className="bg-blue-500" style={{ flexBasis: (s.projected - s.percentage) + '%' }} />}
                     </span>
+                    <span className="chart-target" style={{ '--target': s.targetPercentage + '%' } as CSSProperties} />
                   </span>
+                  <span className="w-full wrap-anywhere text-xs font-semibold tabular-nums">{advice}</span>
+                  <span className="sr-only">Target {s.targetPercentage}%</span>
                 </button>
               </li>
             );

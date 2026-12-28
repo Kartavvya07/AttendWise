@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu';
 import { ClassMenu } from './ui/class-menu';
 import { useState, useEffect, useCallback } from 'react';
 import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
@@ -10,7 +11,8 @@ import {
   Ban,
   ChevronLeft,
   ChevronRight,
-  CalendarOff,
+  ChevronDown,
+  Ellipsis,
   Loader2,
   AlertCircle,
 } from 'lucide-react';
@@ -56,6 +58,7 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
   const [markingError, setMarkingError] = useState<string | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [entryToEdit, setEntryToEdit] = useState<ServerTimetableEntry | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const dayOfWeek = selectedDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
@@ -198,15 +201,34 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
     <div className="panel space-y-4 sm:p-6">
       {/* Date Header Strip */}
       <div className="page-header">
-        <div>
-          <h3 className="text-lg font-semibold">
-            {isToday(selectedDate) ? "Today’s classes" : 'Classes for ' + format(selectedDate, 'EEEE')}
-          </h3>
-          <p className="text-muted-foreground text-xs mt-0.5">
-            {ended ? 'Attendance tracking has ended' : isSuppressed
-              ? suppressionReason || null
-              : displayClasses.length ? `${displayClasses.length} ${displayClasses.length === 1 ? 'class' : 'classes'} scheduled` : null}
-          </p>
+        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:gap-5">
+          <div>
+            <h3 className="text-lg font-semibold">
+              {isToday(selectedDate) ? "Today’s classes" : 'Classes for ' + format(selectedDate, 'EEEE')}
+            </h3>
+            {(ended || (isSuppressed && suppressionReason)) && (
+              <p className="text-muted-foreground text-xs mt-0.5">
+                {ended ? 'Attendance tracking has ended' : suppressionReason}
+              </p>
+            )}
+          </div>
+          {!ended && !isLoadingExpected && !isSuppressed && displayClasses.length > 0 && (
+            <div className="flex items-center gap-1">
+              <Button size="sm" onClick={() => markAll('Present')}><Check /> All present</Button>
+              <Menu.Root>
+                <Menu.Trigger aria-label="More actions for all classes" className="grid size-10 place-items-center rounded-lg hover:bg-muted">
+                  <Ellipsis className="size-5" />
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Positioner align="end" sideOffset={4} className="z-50">
+                    <Menu.Popup className="rounded-xl border bg-card p-1.5 shadow-lg">
+                      <Menu.Item className="menu-option" onClick={() => markAll('Absent')}><X /> Mark all absent</Menu.Item>
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+            </div>
+          )}
         </div>
 
         <div className="grid w-full grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 sm:w-auto sm:min-w-72">
@@ -293,75 +315,50 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
             </div>
           )}
 
-          <details>
-            <summary className="cursor-pointer py-3 font-medium text-teal-900">Mark all classes for {format(selectedDate, 'd MMM yyyy')}</summary>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                className="hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/40 text-xs"
-                onClick={() => markAll('Present')}
-              >
-                <Check className="w-3.5 h-3.5 mr-1 text-emerald-600" /> Mark All Present
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40 text-xs"
-                onClick={() => markAll('Absent')}
-              >
-                <X className="w-3.5 h-3.5 mr-1 text-rose-600" /> Mark All Absent
-              </Button>
-            </div>
-          </details>
           <div>
-            {[...displayClasses].sort((a,b) => Number(!!getLogForSchedule(a)) - Number(!!getLogForSchedule(b)) || a.startTime.localeCompare(b.startTime)).map((schedule) => {
+            {[...displayClasses].sort((a,b) => a.startTime.localeCompare(b.startTime)).map((schedule) => {
               const existingLog = getLogForSchedule(schedule);
               const subj = getSubject(schedule.subjectId);
               const subjectName = schedule.subjectName || subj?.name || schedule.subjectId;
               const isLab = schedule.sessionType === 'Lab' || subj?.type === 'Lab' || subjectName.toLowerCase().includes('lab');
 
+              const key = dateStr + schedule.id + schedule.periodNumber;
+              const isOpen = expanded === key;
               return (
-                <details key={dateStr + schedule.id + schedule.periodNumber} className="group/day border-t">
-                  <summary className="flex min-h-14 cursor-pointer items-center gap-3 py-3">
-                    <span className="text-sm tabular-nums text-muted-foreground">{schedule.startTime.slice(0,5)}</span>
-                    <span className="min-w-0 flex-1 wrap-anywhere font-medium">{subjectName}{isLab && ' · Lab'}</span>
-                    <span className={cn('text-xs font-medium', existingLog?.status === 'Absent' ? 'text-rose-800' : 'text-teal-900')}>
-                      {existingLog?.status || 'Mark'}
-                    </span>
-                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 group-open/day:rotate-180">
-                      <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.7" />
-                    </svg>
-                  </summary>
-                  <div className="space-y-2 pb-3">
-                    <p className="text-xs text-muted-foreground">{schedule.startTime} – {schedule.endTime}{schedule.room && ' · ' + schedule.room}</p>
-                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center [&>button:last-child]:justify-self-end">
-                      <Button
-                        size="sm"
-                        aria-pressed={existingLog?.status === 'Present'} variant={existingLog?.status === 'Present' ? 'default' : 'outline'}
-                        className={cn(
-                          'text-xs gap-1.5',
-                          existingLog?.status === 'Present' &&
-                            'bg-emerald-800 hover:bg-emerald-900 text-white border-emerald-600'
-                        )}
-                        onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, 'Present')}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        Present
-                      </Button>
-                      <Button
-                        size="sm"
-                        aria-pressed={existingLog?.status === 'Absent'} variant={existingLog?.status === 'Absent' ? 'default' : 'outline'}
-                        className={cn(
-                          'text-xs gap-1.5',
-                          existingLog?.status === 'Absent' &&
-                            'bg-rose-800 hover:bg-rose-900 text-white border-rose-600'
-                        )}
-                        onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, 'Absent')}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        Absent
-                      </Button>
+                <div key={key} className="border-t py-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
+                    <button
+                      className="flex min-h-10 min-w-0 flex-1 items-center gap-3 text-start"
+                      aria-expanded={isOpen}
+                      onClick={() => setExpanded(isOpen ? null : key)}
+                    >
+                      <span className="text-sm tabular-nums text-muted-foreground">{schedule.startTime.slice(0,5)}</span>
+                      <span className="min-w-0 flex-1 wrap-anywhere font-medium">{subjectName}{isLab && ' · Lab'}</span>
+                      {existingLog?.status === 'Cancelled' && <span className="text-xs text-muted-foreground">Cancelled</span>}
+                      <ChevronDown className={cn('size-4 shrink-0 transition-transform', isOpen && 'rotate-180')} />
+                    </button>
+                    <div role="group" aria-label={subjectName} className="grid grid-cols-2 gap-2">
+                      {(['Present', 'Absent'] as const).map(status => {
+                        const selected = existingLog?.status === status;
+                        const present = status === 'Present';
+                        const Icon = present ? Check : X;
+                        return (
+                          <Button key={status} size="sm" aria-pressed={selected} variant={selected ? 'default' : 'outline'}
+                            className={cn('min-h-11 gap-1.5 sm:min-w-28', selected && (present
+                              ? 'bg-emerald-800 hover:bg-emerald-900 text-white'
+                              : 'bg-rose-800 hover:bg-rose-900 text-white'))}
+                            onClick={() => handleLogAttendance(schedule.id, schedule.subjectId, status)}
+                          >
+                            <Icon className={selected ? '' : present ? 'text-emerald-700' : 'text-rose-600'} />
+                            {status}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {isOpen && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {schedule.room && <p className="me-auto text-xs text-muted-foreground">{schedule.room}</p>}
                       <Button
                         size="sm"
                         aria-pressed={existingLog?.status === 'Cancelled'} variant={existingLog?.status === 'Cancelled' ? 'default' : 'outline'}
@@ -376,10 +373,12 @@ export function DailyClasses({onTimetable, initialDate}: {onTimetable: () => voi
                         Cancelled
                       </Button>
 
-                      <ClassMenu name={subjectName} confirming={deletingId === schedule.id} edit={() => handleOpenEdit(schedule)} remove={() => handleDelete(schedule.id)} />
+                      <div className="ms-auto">
+                        <ClassMenu name={subjectName} confirming={deletingId === schedule.id} edit={() => handleOpenEdit(schedule)} remove={() => handleDelete(schedule.id)} />
+                      </div>
                     </div>
-                  </div>
-                </details>
+                  )}
+                </div>
               );
             })}
           </div>
