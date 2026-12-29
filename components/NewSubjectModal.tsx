@@ -9,7 +9,7 @@ import { api } from '@/src/lib/api';
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onSubjectCreated: () => void;
+  onSubjectCreated: (id: string) => void;
   semesterId: string;
 }
 
@@ -48,7 +48,7 @@ export function NewSubjectModal({
       try {
         localStorage.setItem('subject-accent:' + result.subject.id, selectedColor);
       } catch { /* The subject was saved even if local preferences are unavailable. */ }
-      onSubjectCreated();
+      onSubjectCreated(result.subject.id);
       onClose();
     } catch (err: any) {
       setError(err.message || 'Failed to create subject');

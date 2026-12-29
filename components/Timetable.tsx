@@ -1,256 +1,165 @@
-import { subjectInitials } from '@/lib/subjectInitials';
-import { ClassMenu } from './ui/class-menu';
 import { useState } from 'react';
-import { useAttendance, type ServerTimetableEntry } from '@/lib/useAttendance';
-import { Button } from '@/components/ui/button';
-import { TimetableModal } from '@/components/TimetableModal';
-import {
-  Plus,
-} from 'lucide-react';
+import type React from 'react';
+import { Coffee, Plus } from 'lucide-react';
+import { useAttendance, type ServerTimetableEntry as Entry } from '@/lib/useAttendance';
+import { availableLengths, clock, defaultTimes, placeClasses, type Slot } from '@/lib/periodTimes';
+import { Button } from './ui/button';
+import { Popover, PopoverTrigger, PopoverContent, PopoverTitle } from './ui/popover';
+import { PeriodEditor } from './PeriodEditor';
+import { TimetableModal } from './TimetableModal';
+import { NewSubjectModal } from './NewSubjectModal';
 
-const DAYS = [
-  { value: 1, name: 'Monday', short: 'Mon' },
-  { value: 2, name: 'Tuesday', short: 'Tue' },
-  { value: 3, name: 'Wednesday', short: 'Wed' },
-  { value: 4, name: 'Thursday', short: 'Thu' },
-  { value: 5, name: 'Friday', short: 'Fri' },
-  { value: 6, name: 'Saturday', short: 'Sat' },
-];
+const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-const timeToMinutes = (value: string) => {
-  const [clock, meridiem] = value.trim().split(/\s+/);
-  let [hours, minutes] = clock.split(':').map(Number);
-  if (meridiem?.toLowerCase() === 'pm' && hours < 12) hours += 12;
-  if (meridiem?.toLowerCase() === 'am' && hours === 12) hours = 0;
-  return hours * 60 + minutes;
-};
+function QuickAdd({ day, times, index, number, entries }: {
+  day: number; times: Slot[]; index: number; number: number; entries: Entry[];
+}) {
+  const { activeSemesterId, serverSubjects, createTimetableEntry, refreshData } = useAttendance();
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [subjectId, setSubjectId] = useState('');
+  const [room, setRoom] = useState('');
+  const [length, setLength] = useState(1);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const subjects = serverSubjects.filter(s => !s.isArchived && s.semesterId === activeSemesterId);
+  const subject = subjects.find(s => s.id === subjectId);
+  const lengths = availableLengths(times, index, entries);
+  const startTime = times[index].start;
+  const endTime = times[index + length - 1]?.end;
 
-export function Timetable({ onSubjects }: { onSubjects: () => void }) {
-  const {
-    timetable,
-    subjects,
-    serverSubjects,
-    activeSemesterName,
-    activeSemesterId,
-    deleteTimetableEntry,
-    isLoading,
-  } = useAttendance();
+  async function save() {
+    if (!subject || !activeSemesterId || !lengths.includes(length)) return;
+    setSaving(true);
+    const result = await createTimetableEntry({
+      semesterId: activeSemesterId, subjectId, dayOfWeek: day, startTime, endTime,
+      periodNumber: number, sessionType: subject.type as Entry['sessionType'], room: room.trim(),
+    });
+    setSaving(false);
+    if (result.success) setOpen(false);
+    else setError(result.error || 'Could not add class.');
+  }
 
-  const [modalOpen, setModalOpen] = useState(false);
-  const [selectedEntry, setSelectedEntry] = useState<ServerTimetableEntry | null>(null);
-  const [defaultDay, setDefaultDay] = useState(1);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  const allSubjects = serverSubjects.length > 0 ? serverSubjects : subjects;
-
-  const getSubject = (subjectId: string) => {
-    return allSubjects.find((s) => s.id === subjectId);
-  };
-
-  const handleOpenAdd = (day: number = 1) => {
-    setSelectedEntry(null);
-    setDefaultDay(day);
-    setModalOpen(true);
-  };
-
-  const handleOpenEdit = (entry: ServerTimetableEntry) => {
-    setSelectedEntry(entry);
-    setModalOpen(true);
-  };
-
-  const handleDelete = async (id: string) => {
-    if (deletingId === id) {
-      await deleteTimetableEntry(id);
-      setDeletingId(null);
-    } else {
-      setDeletingId(id);
-      // Auto-reset delete confirmation after 4 seconds
-      setTimeout(() => {
-        setDeletingId((prev) => (prev === id ? null : prev));
-      }, 4000);
-    }
-  };
-
-  // Group classes by day of week
-  const classesByDay = DAYS.map((d) => {
-    const dayClasses = timetable
-      .filter((t) => (t.dayOfWeek ?? t.day) === d.value)
-      .sort((a, b) => a.startTime.localeCompare(b.startTime));
-    return {
-      ...d,
-      classes: dayClasses,
-    };
-  });
-
-  const totalClassesCount = timetable.length;
-  const timePoints = Array.from(
-    new Set<string>(timetable.flatMap((entry) => [entry.startTime, entry.endTime]))
-  ).sort((a, b) => timeToMinutes(a) - timeToMinutes(b));
-  const timeSlots = timePoints.slice(0, -1).map((start, index) => ({
-    start,
-    end: timePoints[index + 1],
-  }));
-  const breakSlots = new Set(
-    timeSlots.flatMap((slot, index) => {
-      const duration = timeToMinutes(slot.end) - timeToMinutes(slot.start);
-      const hasClass = timetable.some(
-        (entry) => timeToMinutes(entry.startTime) <= timeToMinutes(slot.start)
-          && timeToMinutes(entry.endTime) >= timeToMinutes(slot.end)
-      );
-      return duration >= 20 && !hasClass ? [index] : [];
-    })
-  );
-  const breakRanges: Array<{ start: number; span: number }> = [];
-  [...breakSlots].sort((a, b) => a - b).forEach((slotIndex) => {
-    const previous = breakRanges[breakRanges.length - 1];
-    if (previous && previous.start + previous.span === slotIndex) previous.span += 1;
-    else breakRanges.push({ start: slotIndex, span: 1 });
-  });
-  const gridColumns = ['88px', ...timeSlots.map((_, i) => breakSlots.has(i) ? '52px' : 'minmax(90px, 1fr)')].join(' ');
-
-  return (
-    <div className="space-y-6">
-      {/* Header & Controls */}
-      <div className="page-header">
-        <h2 className="sr-only">Weekly timetable</h2>
-
-        {totalClassesCount > 0 && <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            onClick={() => handleOpenAdd(1)}
-            className="gap-1.5 shadow-xs"
-            disabled={!activeSemesterId}
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Class</span>
-          </Button>
-        </div>}
-      </div>
-
-      {/* Timetable Empty State */}
-      {totalClassesCount === 0 && !isLoading ? (
-        <div className="status-block">
-          <h3>{allSubjects.length ? 'No classes scheduled' : 'No subjects yet'}</h3>
-          {allSubjects.length ? <Button onClick={() => handleOpenAdd(1)}><Plus />Add Class</Button>
-            : <Button onClick={onSubjects}>View subjects</Button>}
-        </div>
-      ) : (
-        <>
-        <div className="space-y-4 lg:hidden">
-          {classesByDay.filter((day) => day.classes.length > 0).map((day) => (
-            <section key={day.value} className="overflow-hidden rounded-xl border bg-card" aria-labelledby={`timetable-day-${day.value}`}>
-              <h3 id={`timetable-day-${day.value}`} className="border-b bg-muted px-3 py-2 text-sm font-semibold">{day.name}</h3>
-              <ul className="divide-y">
-                {day.classes.map((entry) => {
-                  const subject = getSubject(entry.subjectId);
-                  const name = entry.subjectName || subject?.name || entry.subjectId;
-                  const isDeleting = deletingId === entry.id;
-                  return (
-                    <li key={entry.id} className="flex min-w-0 items-center gap-2 px-3 py-2.5">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                        <div className="min-w-0 wrap-anywhere">
-                          <p title={name} aria-label={name} className="font-medium leading-tight">{subjectInitials(name, entry.sessionType || subject?.type)}</p>
-                          {entry.room && <p className="mt-1 text-xs text-muted-foreground">{entry.room}</p>}
-                        </div>
-                        <p className="text-sm tabular-nums text-muted-foreground">{entry.startTime} – {entry.endTime}</p>
-                      </div>
-                      <ClassMenu name={name} confirming={isDeleting} edit={() => handleOpenEdit(entry)} remove={() => handleDelete(entry.id)} />
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-        </div>
-        {/* Weekly grid */}
-        <div className="hidden overflow-x-auto rounded-xl border bg-card lg:block">
-          <div className="min-w-[760px]">
-            <div className="grid gap-px bg-border" style={{ gridTemplateColumns: gridColumns, gridAutoRows: 'minmax(82px, auto)' }}>
-              <div className="sticky left-0 z-20 flex items-center bg-muted px-2.5 py-2.5 text-xs font-semibold text-foreground">
-                Day
-              </div>
-              {timeSlots.map((slot) => (
-                <div key={`${slot.start}-${slot.end}`} className="flex items-center justify-center bg-muted px-1.5 py-2.5 text-center tabular-nums text-xs leading-tight font-semibold text-foreground">
-                  <span>{slot.start}<br />{slot.end}</span>
-                </div>
-              ))}
-              {breakRanges.map(({ start, span }) => (
-                <div
-                  key={`break-${start}`}
-                  style={{ gridRow: `2 / span ${classesByDay.length}`, gridColumn: `${start + 2} / span ${span}`, writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
-                  className="z-[1] flex items-center justify-center bg-muted py-3 text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground"
-                >
-                  Break
-                </div>
-              ))}
-
-              {classesByDay.map((dayGroup, dayIndex) => {
-                const row = dayIndex + 2;
-                const placedClasses = dayGroup.classes.map((entry) => {
-                  const startIndex = timePoints.indexOf(entry.startTime);
-                  const endIndex = timePoints.indexOf(entry.endTime);
-                  return { entry, startIndex, span: Math.max(1, endIndex - startIndex) };
-                }).filter(({ startIndex }) => startIndex >= 0);
-                const occupiedSlots = new Set<number>();
-                placedClasses.forEach(({ startIndex, span }) => {
-                  for (let slotIndex = startIndex; slotIndex < startIndex + span; slotIndex += 1) {
-                    occupiedSlots.add(slotIndex);
-                  }
-                });
-
-                return (
-                  <div key={dayGroup.value} className="contents">
-                  <div style={{ gridRow: row, gridColumn: 1 }} className="sticky left-0 z-10 flex min-h-[82px] items-start bg-card px-2.5 py-3">
-                    <span className="text-sm font-semibold text-foreground">{dayGroup.name}</span>
-                  </div>
-                  {timeSlots.map((slot, slotIndex) => !breakSlots.has(slotIndex) && !occupiedSlots.has(slotIndex) && (
-                    <button
-                      key={`${dayGroup.value}-${slot.start}-${slot.end}`}
-                      type="button"
-                      style={{ gridRow: row, gridColumn: slotIndex + 2 }}
-                      onClick={() => handleOpenAdd(dayGroup.value)}
-                      aria-label={`Add class on ${dayGroup.name} at ${slot.start}`}
-                      className="min-h-[82px] bg-card text-muted-foreground/30 transition-colors hover:bg-primary/10 hover:text-foreground focus-visible:z-[2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-foreground"
-                    >
-                      <Plus className="mx-auto h-4 w-4" />
-                    </button>
-                  ))}
-                  {placedClasses.map(({ entry: cls, startIndex, span }) => {
-                    const subj = getSubject(cls.subjectId);
-                    const name = cls.subjectName || subj?.name || cls.subjectId;
-                    const displayName = subjectInitials(name, cls.sessionType || subj?.type);
-                    const isDeleting = deletingId === cls.id;
-
-                    return (
-                      <div
-                        key={cls.id}
-                        style={{ gridRow: row, gridColumn: `${startIndex + 2} / span ${span}` }}
-                        className="flex min-w-0 items-center bg-secondary ps-2 text-foreground [&>button]:w-8"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div title={name} aria-label={name} className="wrap-anywhere text-sm font-medium leading-tight">{displayName}</div>
-                          {cls.room && <div className="mt-1 wrap-anywhere text-xs text-muted-foreground">{cls.room}</div>}
-                        </div>
-                        <ClassMenu name={name} confirming={isDeleting} edit={() => handleOpenEdit(cls)} remove={() => handleDelete(cls.id)} />
-                      </div>
-                    );
-                  })}
-                  </div>
-                );
-              })}
+  const field = 'mt-1 block h-11 w-full rounded-lg border border-input bg-card px-2 text-base sm:text-sm';
+  return <>
+    <Popover open={open} onOpenChange={next => {
+      if (saving) return;
+      if (next) { setError(''); setSubjectId(''); setLength(1); setRoom(''); }
+      setOpen(next);
+    }}>
+      <PopoverTrigger disabled={!activeSemesterId} aria-label={`Add class on ${days[day]} at ${startTime}`}
+        className="grid h-full min-h-16 w-full place-items-center bg-card text-muted-foreground/65 transition-colors hover:bg-primary/15 hover:text-foreground focus-visible:-outline-offset-2 data-popup-open:bg-secondary data-popup-open:text-foreground">
+        <Plus className="size-5" />
+      </PopoverTrigger>
+      <PopoverContent sideOffset={6} className="max-h-[min(90dvh,var(--available-height))] w-[min(19rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border bg-card p-4 shadow-lg">
+        <PopoverTitle className="font-semibold">{days[day]} · {startTime}–{endTime}</PopoverTitle>
+        <form className="space-y-3" onSubmit={e => { e.preventDefault(); void save(); }}>
+          <label className="block">Subject
+            <select required className={field} value={subjectId} onChange={e => {
+              if (e.target.value === 'new') { setOpen(false); setAdding(true); }
+              else setSubjectId(e.target.value);
+            }}>
+              <option disabled value="">Select subject</option>
+              <option value="new">+ New subject</option>
+              {subjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>
+          <label className="block">Room <span className="text-muted-foreground">(optional)</span>
+            <input className={field} value={room} maxLength={50} placeholder={subject?.room} onChange={e => setRoom(e.target.value)} />
+          </label>
+          <fieldset><legend>Length</legend>
+            <div className="mt-1 grid grid-cols-3 rounded-lg bg-muted p-1">
+              {[1,2,3].map(n => <button type="button" key={n} aria-label={n === 1 ? '1 period' : n + ' periods'}
+                className="filter disabled:opacity-35" disabled={!lengths.includes(n)} aria-pressed={length === n}
+                onClick={() => setLength(n)}>{n}</button>)}
             </div>
-          </div>
-        </div>
-        </>
-      )}
+          </fieldset>
+          {error && <p role="alert">{error}</p>}
+          <Button className="w-full" type="submit" disabled={saving || !subject || !lengths.includes(length)}>Add class</Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+    {adding && activeSemesterId && <NewSubjectModal isOpen semesterId={activeSemesterId}
+      onSubjectCreated={id => { setSubjectId(id); void refreshData(activeSemesterId); }}
+      onClose={() => { setAdding(false); setOpen(true); }} />}
+  </>;
+}
 
-      {/* Timetable Add/Edit Modal */}
-      <TimetableModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        initialEntry={selectedEntry}
-        defaultDayOfWeek={defaultDay}
-      />
+export function Timetable() {
+  const { timetable, activeSemesterId, semesters, serverSubjects } = useAttendance();
+  const times = semesters.find(s => s.id === activeSemesterId)?.periodTimes ?? defaultTimes;
+  const [editing, setEditing] = useState<Entry | null>(null);
+  const week = [1,2,3,4,5,6];
+  if (timetable.some(t => (t.dayOfWeek ?? t.day) === 0)) week.push(0);
+  const [selected, setSelected] = useState(new Date().getDay());
+  const active = week.includes(selected) ? selected : 1;
+  const rows = week.map(day => {
+    const entries = timetable.filter(t => (t.dayOfWeek ?? t.day) === day);
+    return { day, entries, ...placeClasses(times, entries) };
+  });
+  const showExtra = rows.some(c => c.outside.length);
+  const extraToday = rows.some(c => c.day === active && c.outside.length);
+  let count = 0;
+  const numbers = times.map(t => t.kind === 'period' ? ++count : null);
+  const occupiedBreaks = times.map((slot, i) => slot.kind === 'break' &&
+    rows.some(c => c.groups.some(g => g.first <= i && g.last >= i)));
+
+  function classButton(entry: Entry) {
+    const name = entry.subjectName || serverSubjects.find(s => s.id === entry.subjectId)?.name || entry.subjectId;
+    return <button key={entry.id} onClick={() => setEditing(entry)}
+      className="flex w-full flex-1 flex-col items-start justify-center bg-secondary px-2.5 py-2 text-left text-secondary-foreground transition-colors hover:bg-secondary/65 focus-visible:-outline-offset-2 lg:max-xl:px-1.5 lg:max-xl:text-xs">
+      <span className="sr-only">{days[entry.dayOfWeek ?? entry.day]} </span>
+      <strong className="wrap-anywhere leading-tight">{name}</strong>
+      <span className="mt-1 text-xs tabular-nums">{clock(entry.startTime)}–{clock(entry.endTime)}</span>
+      {entry.room && <span className="text-xs wrap-anywhere">{entry.room}</span>}
+    </button>;
+  }
+
+  return <div key={activeSemesterId} className="space-y-4">
+    <div className="page-header">
+      <h2 className="page-heading">Timetable</h2>
+      <PeriodEditor times={times} />
     </div>
-  );
+    <div role="group" aria-label="Day" className="subnav grid grid-flow-col auto-cols-fr rounded-xl bg-muted p-1 lg:hidden">
+      {week.map(day => <button key={day} aria-pressed={active === day} onClick={() => setSelected(day)}>{days[day].slice(0,3)}</button>)}
+    </div>
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-px overflow-x-auto rounded-xl border bg-border lg:grid-cols-(--tracks)"
+      style={{ '--tracks': ['6.75rem', ...times.map(t => t.kind === 'break' ? '5.25rem' : 'minmax(5.75rem,1fr)'),
+        showExtra ? 'minmax(6rem,1fr)' : ''].join(' ') } as React.CSSProperties}>
+      <div className="hidden bg-muted lg:block" />
+      {times.map((t,i) => <div key={i} style={{ '--slot': i + 2 } as React.CSSProperties}
+        className={`col-start-1 row-start-(--slot) flex items-center justify-center py-2 text-xs font-medium tabular-nums lg:col-start-(--slot) lg:row-start-1 lg:bg-muted lg:py-3 ${numbers[i] ? 'bg-card max-lg:min-h-16' : 'bg-muted text-muted-foreground'}`}>
+        {t.start}–{t.end}
+      </div>)}
+      {times.map((t,i) => t.kind === 'break' && <div key={i}
+        style={{ '--slot': i + 2, '--week': '2 / span ' + week.length } as React.CSSProperties}
+        className="col-start-2 row-start-(--slot) flex items-center justify-center bg-muted py-2 text-xs text-muted-foreground lg:col-start-(--slot) lg:row-(--week)">
+        <span className={`flex items-center gap-2 lg:flex-col ${occupiedBreaks[i] ? 'lg:hidden' : ''}`}><Coffee className="size-4" />Break</span>
+      </div>)}
+      {showExtra && <div style={{ '--extra': times.length + 2 } as React.CSSProperties}
+        className={`col-start-1 row-start-(--extra) ${extraToday ? 'flex' : 'hidden'} items-center justify-center bg-muted text-xs font-medium lg:col-start-(--extra) lg:row-start-1 lg:flex`}>Other times</div>}
+      {rows.map(({ day, entries, groups, outside }, row) => <div key={day}
+        className={`${active === day ? 'contents' : 'hidden'} lg:contents`} style={{ '--day': row + 2 } as React.CSSProperties}>
+        <div className="sticky left-0 z-10 col-start-1 row-start-(--day) hidden min-h-20 items-center bg-card px-3 font-semibold lg:flex">{days[day]}</div>
+        {times.map((t,i) => {
+          const group = groups.find(g => g.first <= i && g.last >= i);
+          if (group && group.first !== i) return null;
+          if (!group && t.kind === 'break') return occupiedBreaks[i] && <div key={i}
+            style={{ '--slot': i + 2 } as React.CSSProperties}
+            className="col-start-(--slot) row-start-(--day) hidden place-items-center bg-muted text-xs text-muted-foreground lg:grid">Break</div>;
+          const range = `${i + 2} / span ${group ? group.last - i + 1 : 1}`;
+          return <div key={i} style={{ '--range': range } as React.CSSProperties}
+            className="col-start-2 row-(--range) flex min-w-0 flex-col gap-px lg:col-(--range) lg:row-(--day)">
+            {group ? group.classes.map(classButton)
+              : <QuickAdd day={day} entries={entries} times={times} index={i} number={numbers[i]!} />}
+          </div>;
+        })}
+        {showExtra && <div style={{ '--extra': times.length + 2 } as React.CSSProperties}
+          className={`col-start-2 row-start-(--extra) ${extraToday ? 'flex' : 'hidden'} min-w-0 flex-col gap-px bg-card lg:col-start-(--extra) lg:row-start-(--day) lg:flex`}>
+          {outside.map(classButton)}
+        </div>}
+      </div>)}
+    </div>
+    <TimetableModal isOpen={!!editing} initialEntry={editing} onClose={() => setEditing(null)} />
+  </div>;
 }

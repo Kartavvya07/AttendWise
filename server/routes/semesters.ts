@@ -5,6 +5,7 @@ import { db } from '../db/client.js';
 import { semesters } from '../db/schema/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import { attendanceToday } from '../../lib/attendanceDate.js';
+import { timesError } from '../../lib/periodTimes.js';
 
 export const semestersRouter = Router();
 
@@ -99,6 +100,11 @@ semestersRouter.patch('/:id', async (req: Request, res: Response) => {
     endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     lastWorkingDay: z.iso.date().nullable().optional(),
     nextCheckpoint: z.iso.date().nullable().optional(),
+    periodTimes: z.array(z.object({
+      kind: z.enum(['period', 'break']),
+      start: z.iso.time({ precision: -1 }),
+      end: z.iso.time({ precision: -1 }),
+    })).refine(times => !timesError(times), 'Invalid period times').optional(),
     status: z.enum(['active', 'upcoming', 'archived']).optional(),
   });
 

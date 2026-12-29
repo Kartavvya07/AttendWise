@@ -60,6 +60,7 @@ export interface ServerSemester {
   endDate: string;
   lastWorkingDay?: string | null;
   nextCheckpoint?: string | null;
+  periodTimes?: import('./periodTimes').Slot[] | null;
   status: 'active' | 'upcoming' | 'archived';
   createdAt?: string;
 }

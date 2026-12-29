@@ -102,6 +102,21 @@ describe('Timetable API: CRUD, Overlaps, Multi-period & Tenant Isolation', () =>
     await pool.end();
   });
 
+  it('saves period times only for the owning semester and rejects invalid schedules', async () => {
+    const url = '/api/semesters/' + semA1Id;
+    const period = { kind: 'period', start: '08:00', end: '08:55' };
+    const periodTimes = [period, { kind: 'break', start: '08:55', end: '09:20' }];
+    await request(app).patch(url).set('Cookie', cookieA).send({ periodTimes }).expect(200);
+    await request(app).patch(url).set('Cookie', cookieB).send({ periodTimes }).expect(404);
+    for (const invalid of [[], [period, period], [{ ...period, end: '25:00' }]]) {
+      await request(app).patch(url).set('Cookie', cookieA).send({ periodTimes: invalid }).expect(400);
+    }
+    const list = await request(app).get('/api/semesters').set('Cookie', cookieA);
+    const saved = (id: string) => list.body.semesters.find((s: {id: string}) => s.id === id).periodTimes;
+    expect(saved(semA1Id)).toEqual(periodTimes);
+    expect(saved(semA2Id)).toBeNull();
+  });
+
   it('1. Successfully creates a recurring timetable entry for a semester and subject', async () => {
     const res = await request(app)
       .post('/api/timetable')

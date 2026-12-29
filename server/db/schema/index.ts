@@ -57,6 +57,7 @@ export const semesters = pgTable(
     endDate: date('end_date').notNull(),
     lastWorkingDay: date('last_working_day'),
     nextCheckpoint: date('next_checkpoint'),
+    periodTimes: jsonb('period_times').$type<import('../../../lib/periodTimes.js').Slot[]>(),
     status: varchar('status', { length: 20 }).default('active').notNull(), // 'active', 'upcoming', 'archived'
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

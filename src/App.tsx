@@ -274,7 +274,7 @@ function MainContent() {
             </div>}
 
             {activeTab === 'timetable' && <div className="text-sm">
-              <Timetable onSubjects={showSubjects} />
+              <Timetable />
             </div>}
 
             {activeTab === 'planner' && <div className="text-sm">
