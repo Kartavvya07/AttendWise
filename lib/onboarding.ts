@@ -34,7 +34,7 @@ export const onboardingSchema = z.object({
     message: 'End date must be after start date',
   }),
   asOf: z.iso.date().refine(date => date <= attendanceToday(), 'Cannot import future attendance.'),
-  source: z.enum(['manual', 'file', 'screenshots']),
+  source: z.enum(['manual', 'file']),
   subjects: z.array(onboardingSubjectSchema).min(1, 'Add at least one subject').max(100),
 });
 

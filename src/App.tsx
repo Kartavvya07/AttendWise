@@ -32,7 +32,7 @@ const Settings = lazy(() => import('@/components/Settings').then((module) => ({ 
 const AuthModal = lazy(() => import('@/components/AuthModal').then((module) => ({ default: module.AuthModal })));
 const Onboarding = lazy(() => import('@/components/Onboarding').then((module) => ({ default: module.Onboarding })));
 
-type OnboardingStatus = { pending: boolean; semester: ServerSemester | null; extractionAvailable: boolean };
+type OnboardingStatus = { pending: boolean; semester: ServerSemester | null };
 
 function AppHeader({ openAuth, settings, dashboard }: { dashboard: boolean; settings?: () => void; openAuth: (mode: 'login' | 'register') => void }) {
   const { user, isLoading, logout } = useAuth();
@@ -249,7 +249,7 @@ function MainContent() {
               </div>
             ) : <p className="status-block" role="status">Checking your semester setup…</p>
           ) : userId && setup?.status?.pending ? (
-            <Onboarding semester={setup.status.semester} extractionAvailable={setup.status.extractionAvailable}
+            <Onboarding semester={setup.status.semester}
               onDone={async (semesterId) => {
                 await refreshData(semesterId);
                 setActiveTab('dashboard');

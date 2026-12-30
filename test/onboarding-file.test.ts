@@ -23,6 +23,18 @@ it('accepts structured JSON with semester metadata', () => {
     .toMatchObject({ semester: { name: 'Term 2' }, subjects: [{ name: 'Math' }] });
 });
 
+it('explains the subjects array for malformed JSON and invalid document shapes', () => {
+  for (const input of ['{', '{}', 'null', '{"subjects":"Math"}']) {
+    expect(() => parseAttendanceFile(input, 'json')).toThrow('JSON files need a subjects array.');
+  }
+});
+
+it('keeps bare JSON arrays and row-specific errors working', () => {
+  expect(parseAttendanceFile('[{"name":"Math"}]', 'json').subjects[0].name).toBe('Math');
+  expect(() => parseAttendanceFile('[{"name":"Math","attended":3,"total":2}]', 'json'))
+    .toThrow('Subject 1. Attended classes cannot exceed total classes');
+});
+
 it('finds a worksheet with subjects and preserves displayed Excel percentages', async () => {
   const workbook = new Workbook();
   workbook.addWorksheet('Cover').addRow(['College attendance report']);

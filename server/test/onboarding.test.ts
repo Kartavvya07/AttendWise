@@ -1,9 +1,8 @@
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { app } from '../app.js';
-import { env } from '../config/env.js';
 import { db, pool } from '../db/client.js';
 import { runMigrations } from '../db/migrate.js';
 import { users } from '../db/schema/index.js';
@@ -64,23 +63,10 @@ it('skips persistently and keeps setup endpoints account-scoped', async () => {
   expect((await agent.get('/api/onboarding')).body).toEqual({ pending: false });
 });
 
-it('returns a screenshot draft without creating any subjects', async () => {
+it('removes attendance extraction while leaving setup pending', async () => {
   const agent = await newAccount();
-  const previousKey = env.GEMINI_API_KEY;
-  env.GEMINI_API_KEY = 'test-key';
-  const draft = { subjects: [{ name: 'Biology', percentage: 85 }] };
-  const mockFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
-    candidates: [{ content: { parts: [{ text: JSON.stringify(draft) }] } }],
-  }));
-  try {
-    const response = await agent.post('/api/onboarding/extract').send({ files: [{ mimeType: 'image/png', data: 'dGVzdA==' }] });
-    expect(response.body).toEqual(draft);
-    expect(response.status).toBe(200);
-    expect(mockFetch).toHaveBeenCalledOnce();
-  } finally {
-    mockFetch.mockRestore();
-    env.GEMINI_API_KEY = previousKey;
-  }
-  expect((await agent.get('/api/onboarding')).body.pending).toBe(true);
-  expect((await agent.get('/api/attendance/overview')).body.overview).toEqual([]);
+  const initial = await agent.get('/api/onboarding');
+  expect(initial.body).not.toHaveProperty('extractionAvailable');
+  await agent.post('/api/onboarding/extract').send({ files: [] }).expect(404);
+  expect((await agent.get('/api/onboarding')).body).toEqual(initial.body);
 });

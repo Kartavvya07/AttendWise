@@ -29,11 +29,20 @@ function normalizeSubject(row: unknown) {
 }
 
 export function parseAttendanceFile(text: string, extension: string) {
+  if (extension === 'json') {
+    let document;
+    const message = 'JSON files need a subjects array.';
+    try {
+      document = JSON.parse(text.replace(/^\uFEFF/, ''));
+    } catch {
+      throw new Error('Invalid JSON. ' + message);
+    }
+    if (!Array.isArray(document) && !Array.isArray(document?.subjects)) throw new Error(message);
+    return validateImport(document);
+  }
   let data;
   try {
-    data = extension === 'json'
-      ? JSON.parse(text.replace(/^\uFEFF/, ''))
-      : parse(text, { columns: true, delimiter: extension === 'tsv' ? '\t' : ',', bom: true, skip_empty_lines: true, trim: true });
+    data = parse(text, { columns: true, delimiter: extension === 'tsv' ? '\t' : ',', bom: true, skip_empty_lines: true, trim: true });
   } catch {
     throw new Error('This file could not be read. Check the file format and try again.');
   }

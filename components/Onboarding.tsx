@@ -1,13 +1,13 @@
 import { FilePicker } from './ui/file-picker';
 import { useState, type FormEvent } from 'react';
 import { addMonths, format, parseISO } from 'date-fns';
-import { ArrowLeft, ArrowRight, FileUp, PencilLine, Plus, ScanLine, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FileUp, PencilLine, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { onboardingIssue, onboardingSchema, type ImportedAttendance } from '@/lib/onboarding';
 import { api, ApiError } from '@/src/lib/api';
 
-type Method = 'manual' | 'file' | 'screenshots';
+type Method = 'manual' | 'file';
 type SemesterFields = { name: string; institutionName?: string | null; academicYear: string; startDate: string; endDate: string };
 type Subject = ImportedAttendance['subjects'][number];
 type Draft = { id: string; name: string; code: string; type: NonNullable<Subject['type']>; requiredThreshold: string; attended: string; total: string; percentage: string };
@@ -15,7 +15,6 @@ type Draft = { id: string; name: string; code: string; type: NonNullable<Subject
 const methods = [
   { id: 'manual', icon: PencilLine, title: 'Enter manually' },
   { id: 'file', icon: FileUp, title: 'Import a file' },
-  { id: 'screenshots', icon: ScanLine, title: 'Scan screenshots' },
 ] as const;
 
 function subjectDraft(subject?: Subject): Draft {
@@ -31,20 +30,8 @@ function subjectDraft(subject?: Subject): Draft {
   };
 }
 
-async function encodeFile(file: File) {
-  const data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = () => reject(new Error('The file could not be opened. Choose it again and retry.'));
-    reader.readAsDataURL(file);
-  });
-  const mimeType = file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : file.type;
-  return { mimeType, data };
-}
-
-export function Onboarding({ semester: initialSemester, extractionAvailable, onDone }: {
+export function Onboarding({ semester: initialSemester, onDone }: {
   semester: SemesterFields | null;
-  extractionAvailable: boolean;
   onDone: (semesterId?: string) => Promise<void>;
 }) {
   const today = format(new Date(), 'yyyy-MM-dd');
@@ -75,26 +62,16 @@ export function Onboarding({ semester: initialSemester, extractionAvailable, onD
     setError('');
     setBusy(true);
     try {
-      const extension = files[0]?.name.split('.').pop()?.toLowerCase() ?? '';
-      const usesAI = source === 'screenshots' || extension === 'pdf';
-      const maxSizeMB = usesAI && import.meta.env.VITE_VERCEL_ENV ? 3 : 6;
-      if (!files.length || files.length > 5 || files.reduce((total, file) => total + file.size, 0) > maxSizeMB * 1_000_000) {
-        throw new Error(`Choose up to five files totaling at most ${maxSizeMB} MB.`);
+      const file = files[0];
+      if (!file || file.size > 6_000_000) throw new Error('Choose a file up to 6 MB.');
+      const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+      if (!['xlsx', 'csv', 'tsv', 'json'].includes(extension)) {
+        throw new Error('Choose an Excel, CSV, TSV, or JSON file.');
       }
-      let imported: ImportedAttendance;
-      if (source === 'file' && ['xlsx', 'csv', 'tsv', 'json'].includes(extension)) {
-        const { parseAttendanceFile, parseAttendanceWorkbook } = await import('@/lib/onboarding-file');
-        imported = extension === 'xlsx'
-          ? await parseAttendanceWorkbook(await files[0].arrayBuffer())
-          : parseAttendanceFile(await files[0].text(), extension);
-      } else {
-        if (!extractionAvailable) throw new Error('AI import is unavailable. Choose an Excel, CSV, TSV, or JSON file, or enter your data manually.');
-        const valid = source === 'file' ? extension === 'pdf' : files.every((file) => ['image/png', 'image/jpeg', 'image/webp'].includes(file.type));
-        if (!valid) throw new Error('Choose a supported file type to continue.');
-        imported = await api.post<ImportedAttendance>('/api/onboarding/extract', {
-          files: await Promise.all(files.map(encodeFile)),
-        });
-      }
+      const { parseAttendanceFile, parseAttendanceWorkbook } = await import('@/lib/onboarding-file');
+      const imported = extension === 'xlsx'
+        ? await parseAttendanceWorkbook(await file.arrayBuffer())
+        : parseAttendanceFile(await file.text(), extension);
       setSemester((current) => ({ ...current, ...imported.semester }));
       setAsOf(imported.asOf ?? today);
       setRows(imported.subjects.map(subjectDraft));
@@ -168,12 +145,12 @@ export function Onboarding({ semester: initialSemester, extractionAvailable, onD
       <div className="space-y-6 p-4 sm:p-7">
         {step === 'choose' && (
           <div className="divide-y divide-border/30 border-y border-border/30">
-            {methods.filter(({ id }) => id !== 'screenshots' || extractionAvailable).map(({ id, icon: Icon, title }) => (
+            {methods.map(({ id, icon: Icon, title }) => (
               <button key={id} type="button" disabled={busy} onClick={() => selectMethod(id)}
                 className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-2 py-4 text-start hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:gap-4 sm:px-4">
                 <span className="grid size-10 place-items-center rounded-lg bg-secondary text-teal-900"><Icon className="size-5" aria-hidden="true" /></span>
                 <span className="font-semibold">{title}
-                  {id === 'file' && <span className="block text-sm font-normal text-muted-foreground">Excel, CSV, TSV, JSON{extractionAvailable && ', PDF'}</span>}
+                  {id === 'file' && <span className="block text-sm font-normal text-muted-foreground">Excel, CSV, TSV, JSON</span>}
                 </span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </button>
@@ -183,25 +160,9 @@ export function Onboarding({ semester: initialSemester, extractionAvailable, onD
 
         {step === 'upload' && (
           <form id="setup-data" onSubmit={importFiles} className="space-y-4">
-            {source === 'screenshots' && !extractionAvailable && (
-              <div className="flex gap-3">
-                <ScanLine className="mt-2 size-5 shrink-0" aria-hidden="true" />
-                <p className="rounded-lg bg-secondary px-4 py-3 text-sm">
-                  The AI assistant is currently unavailable. You can import an Excel, CSV, TSV, or JSON file or add your attendance manually.
-                </p>
-              </div>
-            )}
-            <FilePicker label={source === 'screenshots' ? 'Portal screenshots' : 'Attendance export'}
-              multiple={source === 'screenshots'} files={files} onFiles={setFiles}
-              accept={source === 'screenshots' ? 'image/png,image/jpeg,image/webp' : extractionAvailable ? '.xlsx,.csv,.tsv,.json,.pdf' : '.xlsx,.csv,.tsv,.json'}
-              hint={source === 'screenshots' ? 'PNG, JPEG or WebP' : 'Excel, CSV, TSV, JSON' + (extractionAvailable ? ' or PDF' : '')}
-              disabled={busy || (source === 'screenshots' && !extractionAvailable)} />
-            <p className="text-sm text-muted-foreground">
-              {source === 'screenshots'
-                ? `Up to five PNG, JPEG, or WebP images, ${import.meta.env.VITE_VERCEL_ENV ? 3 : 6} MB total. Images are sent to Google Gemini for extraction.`
-                : 'Spreadsheets need a subject column and can include attended, total, or percentage columns. JSON files need a subjects array.'}
-              {source === 'file' && extractionAvailable && ' PDFs are sent to Google Gemini to read your attendance.'}
-            </p>
+            <FilePicker label="Attendance export" files={files} onFiles={next => { setError(''); setFiles(next); }}
+              accept=".xlsx,.csv,.tsv,.json" hint="Excel, CSV, TSV, JSON" disabled={busy} />
+            <p className="text-sm text-muted-foreground">Needs a subject column</p>
           </form>
         )}
 
