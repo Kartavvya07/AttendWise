@@ -1,14 +1,16 @@
-﻿import { useState } from 'react';
-import { Clock3, Plus, Trash2 } from 'lucide-react';
+﻿import { useRef, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { defaultTimes, timesError, type Slot } from '@/lib/periodTimes';
 import { useAttendance } from '@/lib/useAttendance';
 import { api } from '@/src/lib/api';
 
-export function PeriodEditor({ times }: { times: Slot[] }) {
+export function PeriodEditor({ times, initialSlot, onClose }: {
+  times: Slot[]; initialSlot: number; onClose: () => void;
+}) {
   const { activeSemesterId, refreshData } = useAttendance();
-  const [open, setOpen] = useState(false);
+  const startInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(times);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,7 +30,7 @@ export function PeriodEditor({ times }: { times: Slot[] }) {
     try {
       await api.patch('/api/semesters/' + activeSemesterId, { periodTimes });
       await refreshData(activeSemesterId);
-      setOpen(false);
+      onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save period times.');
     } finally {
@@ -37,15 +39,11 @@ export function PeriodEditor({ times }: { times: Slot[] }) {
   }
 
   let period = 0;
-  return <Dialog open={open} onOpenChange={next => {
-    if (saving) return;
-    if (next) { setDraft(times); setError(''); }
-    setOpen(next);
-  }}>
-    <DialogTrigger render={<Button variant="outline" disabled={!activeSemesterId} />}>
-      <Clock3 />Period times
-    </DialogTrigger>
-    <DialogContent className="sm:max-w-md">
+  return <Dialog open onOpenChange={next => { if (!next && !saving) onClose(); }}>
+    <DialogContent className="sm:max-w-md" initialFocus={() => {
+      startInput.current?.scrollIntoView({ block: 'nearest' });
+      return startInput.current;
+    }}>
       <DialogHeader><DialogTitle>Period times</DialogTitle></DialogHeader>
       <form onSubmit={e => { e.preventDefault(); void save(); }} className="space-y-4">
         <fieldset disabled={saving} className="grid min-w-0 grid-cols-[auto_1fr_1fr_36px] items-center gap-x-1.5 gap-y-2 sm:gap-x-3">
@@ -55,6 +53,7 @@ export function PeriodEditor({ times }: { times: Slot[] }) {
             return <div key={i} className="contents">
               <span className={slot.kind === 'break' ? 'text-muted-foreground' : 'font-semibold'}>{label}</span>
               {(['start','end'] as const).map(field => <input key={field} aria-label={label + ' ' + field}
+                ref={i === initialSlot && field === 'start' ? startInput : undefined}
                 type="time" required className="w-full px-1! tabular-nums max-sm:text-sm! max-sm:[&::-webkit-calendar-picker-indicator]:hidden" value={slot[field]}
                 onChange={e => setDraft(draft.map((s,j) => i === j ? { ...s, [field]: e.target.value } : s))} />)}
               <button type="button" aria-label={'Remove ' + label} className="grid h-11 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive"

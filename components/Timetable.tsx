@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type React from 'react';
-import { Coffee, Plus } from 'lucide-react';
+import { Clock3, Coffee, Plus } from 'lucide-react';
 import { useAttendance, type ServerTimetableEntry as Entry } from '@/lib/useAttendance';
-import { availableLengths, clock, defaultTimes, placeClasses, type Slot } from '@/lib/periodTimes';
+import { availableLengths, defaultTimes, placeClasses, type Slot } from '@/lib/periodTimes';
+import { formatTime12Hour } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent, PopoverTitle } from './ui/popover';
 import { PeriodEditor } from './PeriodEditor';
@@ -10,6 +11,12 @@ import { TimetableModal } from './TimetableModal';
 import { NewSubjectModal } from './NewSubjectModal';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function timeRange(start: string, end: string) {
+  const from = formatTime12Hour(start);
+  const to = formatTime12Hour(end);
+  return (from.slice(-2) === to.slice(-2) ? from.slice(0, -3) : from) + '–' + to;
+}
 
 function QuickAdd({ day, times, index, number, entries }: {
   day: number; times: Slot[]; index: number; number: number; entries: Entry[];
@@ -47,12 +54,12 @@ function QuickAdd({ day, times, index, number, entries }: {
       if (next) { setError(''); setSubjectId(''); setLength(1); setRoom(''); }
       setOpen(next);
     }}>
-      <PopoverTrigger disabled={!activeSemesterId} aria-label={`Add class on ${days[day]} at ${startTime}`}
+      <PopoverTrigger disabled={!activeSemesterId} aria-label={`Add class on ${days[day]} at ${formatTime12Hour(startTime)}`}
         className="grid h-full min-h-16 w-full place-items-center bg-card text-muted-foreground/65 transition-colors hover:bg-primary/15 hover:text-foreground focus-visible:-outline-offset-2 data-popup-open:bg-secondary data-popup-open:text-foreground">
         <Plus className="size-5" />
       </PopoverTrigger>
       <PopoverContent sideOffset={6} className="max-h-[min(90dvh,var(--available-height))] w-[min(19rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border bg-card p-4 shadow-lg">
-        <PopoverTitle className="font-semibold">{days[day]} · {startTime}–{endTime}</PopoverTitle>
+        <PopoverTitle className="font-semibold">{days[day]} · {timeRange(startTime, endTime)}</PopoverTitle>
         <form className="space-y-3" onSubmit={e => { e.preventDefault(); void save(); }}>
           <label className="block">Subject
             <select required className={field} value={subjectId} onChange={e => {
@@ -89,6 +96,7 @@ export function Timetable() {
   const { timetable, activeSemesterId, semesters, serverSubjects } = useAttendance();
   const times = semesters.find(s => s.id === activeSemesterId)?.periodTimes ?? defaultTimes;
   const [editing, setEditing] = useState<Entry | null>(null);
+  const [editingSlot, setEditingSlot] = useState<number | null>(null);
   const week = [1,2,3,4,5,6];
   if (timetable.some(t => (t.dayOfWeek ?? t.day) === 0)) week.push(0);
   const [selected, setSelected] = useState(new Date().getDay());
@@ -110,7 +118,7 @@ export function Timetable() {
       className="flex w-full flex-1 flex-col items-start justify-center bg-secondary px-2.5 py-2 text-left text-secondary-foreground transition-colors hover:bg-secondary/65 focus-visible:-outline-offset-2 lg:max-xl:px-1.5 lg:max-xl:text-xs">
       <span className="sr-only">{days[entry.dayOfWeek ?? entry.day]} </span>
       <strong className="wrap-anywhere leading-tight">{name}</strong>
-      <span className="mt-1 text-xs tabular-nums">{clock(entry.startTime)}–{clock(entry.endTime)}</span>
+      <span className="mt-1 text-xs tabular-nums text-balance">{timeRange(entry.startTime, entry.endTime)}</span>
       {entry.room && <span className="text-xs wrap-anywhere">{entry.room}</span>}
     </button>;
   }
@@ -118,19 +126,23 @@ export function Timetable() {
   return <div key={activeSemesterId} className="space-y-4">
     <div className="page-header">
       <h2 className="page-heading">Timetable</h2>
-      <PeriodEditor times={times} />
+      <Button variant="outline" disabled={!activeSemesterId} onClick={() => setEditingSlot(0)}>
+        <Clock3 />Period times
+      </Button>
     </div>
     <div role="group" aria-label="Day" className="subnav grid grid-flow-col auto-cols-fr rounded-xl bg-muted p-1 lg:hidden">
       {week.map(day => <button key={day} aria-pressed={active === day} onClick={() => setSelected(day)}>{days[day].slice(0,3)}</button>)}
     </div>
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-px overflow-x-auto rounded-xl border bg-border lg:grid-cols-(--tracks)"
-      style={{ '--tracks': ['6.75rem', ...times.map(t => t.kind === 'break' ? '5.25rem' : 'minmax(5.75rem,1fr)'),
+    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-px overflow-x-auto rounded-xl border bg-border lg:grid-cols-(--tracks)"
+      style={{ '--tracks': ['6.75rem', ...times.map(t => t.kind === 'break' ? '5.75rem' : 'minmax(5.75rem,1fr)'),
         showExtra ? 'minmax(6rem,1fr)' : ''].join(' ') } as React.CSSProperties}>
       <div className="hidden bg-muted lg:block" />
-      {times.map((t,i) => <div key={i} style={{ '--slot': i + 2 } as React.CSSProperties}
-        className={`col-start-1 row-start-(--slot) flex items-center justify-center py-2 text-xs font-medium tabular-nums lg:col-start-(--slot) lg:row-start-1 lg:bg-muted lg:py-3 ${numbers[i] ? 'bg-card max-lg:min-h-16' : 'bg-muted text-muted-foreground'}`}>
-        {t.start}–{t.end}
-      </div>)}
+      {times.map((t,i) => <button key={i} style={{ '--slot': i + 2 } as React.CSSProperties}
+        disabled={!activeSemesterId} aria-haspopup="dialog" aria-label={`Edit ${t.kind} ${timeRange(t.start, t.end)}`}
+        onClick={() => setEditingSlot(i)}
+        className={`col-start-1 row-start-(--slot) flex min-h-11 items-center justify-center py-2 text-xs font-medium tabular-nums underline-offset-4 transition-colors hover:bg-secondary hover:underline focus-visible:-outline-offset-2 lg:col-start-(--slot) lg:row-start-1 lg:bg-muted lg:py-3 ${numbers[i] ? 'bg-card max-lg:min-h-16' : 'bg-muted text-muted-foreground'}`}>
+        <span className="text-balance">{timeRange(t.start, t.end)}</span>
+      </button>)}
       {times.map((t,i) => t.kind === 'break' && <div key={i}
         style={{ '--slot': i + 2, '--week': '2 / span ' + week.length } as React.CSSProperties}
         className="col-start-2 row-start-(--slot) flex items-center justify-center bg-muted py-2 text-xs text-muted-foreground lg:col-start-(--slot) lg:row-(--week)">
@@ -160,6 +172,7 @@ export function Timetable() {
         </div>}
       </div>)}
     </div>
+    {editingSlot !== null && <PeriodEditor times={times} initialSlot={editingSlot} onClose={() => setEditingSlot(null)} />}
     <TimetableModal isOpen={!!editing} initialEntry={editing} onClose={() => setEditing(null)} />
   </div>;
 }
